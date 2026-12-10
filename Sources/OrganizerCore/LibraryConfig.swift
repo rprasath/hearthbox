@@ -1,0 +1,244 @@
+import Foundation
+
+public enum FolderRole: String, Codable, CaseIterable, Sendable {
+    case photos, documents, backup
+    /// A big folder such as the home folder or a whole drive: searched for both photos and documents.
+    case everything
+
+    public var label: String {
+        switch self {
+        case .photos: return "Photos"
+        case .documents: return "Documents"
+        case .backup: return "Backup copy"
+        case .everything: return "Photos & documents"
+        }
+    }
+
+    public var holdsPhotos: Bool { self == .photos || self == .everything }
+    public var holdsDocuments: Bool { self == .documents || self == .everything }
+}
+
+public struct SourceFolder: Codable, Hashable, Identifiable, Sendable {
+    public var id: String { path }
+    public var path: String
+    public var role: FolderRole
+    /// Security-scoped bookmark so the app keeps access after relaunch (needed in the App Store sandbox).
+    public var bookmark: Data?
+
+    public init(path: String, role: FolderRole, bookmark: Data? = nil) {
+        self.path = path
+        self.role = role
+        self.bookmark = bookmark
+    }
+
+    public var name: String { (path as NSString).lastPathComponent }
+    public var isExternal: Bool { path.hasPrefix("/Volumes/") }
+}
+
+public enum OrganizeMode: String, Codable, Sendable {
+    /// Files stay in the chosen folders; tidy subfolders are created inside each one.
+    case inPlace
+    /// Everything is gathered into one library folder.
+    case libraryFolder
+}
+
+/// Everything the user chose in setup and settings. Saved as JSON.
+public struct LibraryConfig: Codable, Sendable, Equatable {
+    public var folders: [SourceFolder] = []
+    public var organizeMode: OrganizeMode = .libraryFolder
+    /// Used when organizeMode is .libraryFolder.
+    public var libraryPath: String?
+    public var photoLayout: PhotoLayout = .byYear
+    public var eventGapHours: Double = 8
+    public var topics: [String] = Topics.defaults
+    public var autoBackupWhenDriveConnected = true
+    public var eventNames: [String: String] = [:]
+    /// Set when the user finishes the first-run screen.
+    public var setupComplete = false
+    /// The user paused background fingerprinting and AI reading.
+    public var backgroundPaused = false
+    /// Rename camera-named photos (IMG_1234.HEIC) to their capture date when organizing. Off by default.
+    public var renamePhotosByDate = false
+    /// Folder levels for approved documents: topic, person/topic or topic/person.
+    public var documentLayout: DocumentLayout = .topic
+    /// Approved documents also get their topic and person as Finder tags.
+    public var tagDocumentsInFinder = true
+    /// Look up place names for photo locations. Off until the user turns it on: Apple's geocoder
+    /// answers from its servers, so coordinates (about one per town) leave the Mac.
+    public var lookUpPlaceNames = false
+    /// Folders whose contents are never read for search (names and dates stay searchable).
+    public var searchExcludedFolders: [String] = []
+    /// Searchable items also appear in Spotlight.
+    public var spotlightEnabled = true
+    /// Files parked in Review for over 30 days go to the Trash at launch. Off unless the user turns it on.
+    public var autoTrashReview = false
+    /// Look for a new version on GitHub once a day.
+    public var checkForUpdates = true
+    /// Share of older backup copies re-checked on each backup run (1/30: every copy about once a month).
+    public var backupVerifyFraction: Double = 1.0 / 30
+    /// Put tax, medical and ID documents (and any with an ID number) in Spotlight too. Off by default.
+    public var spotlightIncludesSensitive = false
+
+    public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case folders, organizeMode, libraryPath, photoLayout, eventGapHours, topics,
+             autoBackupWhenDriveConnected, eventNames, setupComplete, backgroundPaused, renamePhotosByDate,
+             documentLayout, tagDocumentsInFinder, lookUpPlaceNames, searchExcludedFolders, spotlightEnabled,
+             autoTrashReview, checkForUpdates, backupVerifyFraction, spotlightIncludesSensitive
+    }
+
+    /// Reads settings saved by any earlier version: missing keys keep their defaults.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = LibraryConfig()
+        folders = try c.decodeIfPresent([SourceFolder].self, forKey: .folders) ?? d.folders
+        organizeMode = try c.decodeIfPresent(OrganizeMode.self, forKey: .organizeMode) ?? d.organizeMode
+        libraryPath = try c.decodeIfPresent(String.self, forKey: .libraryPath)
+        photoLayout = try c.decodeIfPresent(PhotoLayout.self, forKey: .photoLayout) ?? d.photoLayout
+        eventGapHours = try c.decodeIfPresent(Double.self, forKey: .eventGapHours) ?? d.eventGapHours
+        topics = try c.decodeIfPresent([String].self, forKey: .topics) ?? d.topics
+        autoBackupWhenDriveConnected = try c.decodeIfPresent(Bool.self, forKey: .autoBackupWhenDriveConnected) ?? d.autoBackupWhenDriveConnected
+        eventNames = try c.decodeIfPresent([String: String].self, forKey: .eventNames) ?? d.eventNames
+        setupComplete = try c.decodeIfPresent(Bool.self, forKey: .setupComplete) ?? d.setupComplete
+        backgroundPaused = try c.decodeIfPresent(Bool.self, forKey: .backgroundPaused) ?? d.backgroundPaused
+        renamePhotosByDate = try c.decodeIfPresent(Bool.self, forKey: .renamePhotosByDate) ?? d.renamePhotosByDate
+        documentLayout = try c.decodeIfPresent(DocumentLayout.self, forKey: .documentLayout) ?? d.documentLayout
+        tagDocumentsInFinder = try c.decodeIfPresent(Bool.self, forKey: .tagDocumentsInFinder) ?? d.tagDocumentsInFinder
+        lookUpPlaceNames = try c.decodeIfPresent(Bool.self, forKey: .lookUpPlaceNames) ?? d.lookUpPlaceNames
+        searchExcludedFolders = try c.decodeIfPresent([String].self, forKey: .searchExcludedFolders) ?? d.searchExcludedFolders
+        spotlightEnabled = try c.decodeIfPresent(Bool.self, forKey: .spotlightEnabled) ?? d.spotlightEnabled
+        autoTrashReview = try c.decodeIfPresent(Bool.self, forKey: .autoTrashReview) ?? d.autoTrashReview
+        checkForUpdates = try c.decodeIfPresent(Bool.self, forKey: .checkForUpdates) ?? d.checkForUpdates
+        backupVerifyFraction = try c.decodeIfPresent(Double.self, forKey: .backupVerifyFraction) ?? d.backupVerifyFraction
+        spotlightIncludesSensitive = try c.decodeIfPresent(Bool.self, forKey: .spotlightIncludesSensitive) ?? d.spotlightIncludesSensitive
+    }
+
+    public var photoRoots: [String] { folders.filter { $0.role.holdsPhotos }.map(\.path) }
+    public var documentRoots: [String] { folders.filter { $0.role.holdsDocuments }.map(\.path) }
+    public var sourceRoots: [String] { folders.filter { $0.role != .backup }.map(\.path) + (libraryPath.map { [$0] } ?? []) }
+    public var backupFolder: SourceFolder? { folders.first { $0.role == .backup } }
+    public var isSetUp: Bool { setupComplete && !folders.isEmpty }
+
+    /// Where organized photos go.
+    public var photoLibraryRoot: String? {
+        switch organizeMode {
+        case .libraryFolder: return libraryPath.map { ($0 as NSString).appendingPathComponent("Photos") }
+        case .inPlace: return inPlaceRoot(role: .photos, subfolder: "Organized Photos")
+        }
+    }
+
+    /// In place, files are tidied inside the first Photos (or Documents) folder. A whole-Mac
+    /// folder such as the home folder gets a dedicated subfolder instead of being rearranged.
+    private func inPlaceRoot(role: FolderRole, subfolder: String) -> String? {
+        if let f = folders.first(where: { $0.role == role }) { return f.path }
+        return folders.first { $0.role == .everything }.map { ($0.path as NSString).appendingPathComponent(subfolder) }
+    }
+
+    /// Where organized documents go.
+    public var documentLibraryRoot: String? {
+        switch organizeMode {
+        case .libraryFolder: return libraryPath.map { ($0 as NSString).appendingPathComponent("Documents") }
+        case .inPlace: return inPlaceRoot(role: .documents, subfolder: "Organized Documents")
+        }
+    }
+
+    /// The folder the Review folders sit in: the library folder, else the first photos (or whole-Mac)
+    /// folder, else the first documents folder.
+    var reviewBase: String? { libraryPath ?? photoRoots.first ?? documentRoots.first }
+
+    /// Where newly parked files go.
+    public var reviewRoot: String? {
+        reviewBase.map { ($0 as NSString).appendingPathComponent(ReviewFolder.name) }
+    }
+
+    /// Every Review folder: today's and the one older versions used ("Review (duplicates)").
+    public var reviewRoots: [String] {
+        guard let base = reviewBase else { return [] }
+        return [ReviewFolder.name, ReviewFolder.legacyName].map { (base as NSString).appendingPathComponent($0) }
+    }
+
+    /// "<review>/" prefixes (also with symlinks resolved), for leaving parked files out of lists.
+    public var reviewPrefixes: [String] {
+        Array(Set(reviewRoots.flatMap { r in
+            [r, (r as NSString).standardizingPath, (r as NSString).resolvingSymlinksInPath]
+        }).map { $0 + "/" })
+    }
+
+    /// Folders a scan of `root` must not enter: other chosen folders nested inside it (they are
+    /// scanned as their own root), the backup copy and the duplicates Review folder.
+    public func excludedPaths(whenScanning root: String) -> Set<String> {
+        var out = Set<String>()
+        for other in sourceRoots where other != root && other.hasPrefix(root + "/") { out.insert(other) }
+        if let b = backupFolder?.path { out.insert(b) }
+        for r in reviewRoots { out.insert(r) }
+        return out
+    }
+
+    /// Where the index and settings live: `~/Library/Application Support/Organizer`, or the folder
+    /// in the `ORGANIZER_DATA_DIR` environment variable (for trying the app without touching real data).
+    /// The data folder: `HEARTHBOX_DATA_DIR` (or the older `ORGANIZER_DATA_DIR`) when set, else
+    /// ~/Library/Application Support/Hearthbox. The app used to be called Organizer: its old data
+    /// folder is moved over (not copied) the first time, so the index, settings, thumbnails and
+    /// background progress carry on.
+    public static var supportDirectory: URL {
+        let env = ProcessInfo.processInfo.environment
+        let dir: URL
+        if let custom = env["HEARTHBOX_DATA_DIR"] ?? env["ORGANIZER_DATA_DIR"], !custom.isEmpty {
+            dir = URL(fileURLWithPath: (custom as NSString).expandingTildeInPath, isDirectory: true)
+        } else {
+            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            dir = DataFolder.prepare(in: base)
+        }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // Only this user account may read the index, thumbnails and settings.
+        DataProtection.restrictFolder(dir.path)
+        return dir
+    }
+
+    public static func load(from url: URL = supportDirectory.appendingPathComponent("config.json")) -> LibraryConfig {
+        DataProtection.restrictFile(url.path)  // settings saved by older versions were 0644
+        guard let data = try? Data(contentsOf: url),
+              let c = try? JSONDecoder().decode(LibraryConfig.self, from: data) else { return LibraryConfig() }
+        return c
+    }
+
+    public func save(to url: URL = supportDirectory.appendingPathComponent("config.json")) throws {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try enc.encode(self).write(to: url, options: .atomic)
+        DataProtection.restrictFile(url.path)
+    }
+}
+
+/// File permissions for Hearthbox's own data: the folder is 0700 and the index and settings 0600,
+/// so other user accounts on the Mac cannot read them.
+public enum DataProtection {
+    public static func restrictFolder(_ path: String) {
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path)
+    }
+
+    public static func restrictFile(_ path: String) {
+        guard FileManager.default.fileExists(atPath: path) else { return }
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+    }
+}
+
+/// The app's data folder inside Application Support, and the one-time move from the old name.
+public enum DataFolder {
+    public static let name = "Hearthbox"
+    public static let legacyName = "Organizer"
+
+    /// Returns `<base>/Hearthbox`. If it does not exist yet and `<base>/Organizer` does, the old
+    /// folder is renamed to the new one first (a move on the same disk: nothing is copied or lost).
+    @discardableResult
+    public static func prepare(in base: URL, fileManager fm: FileManager = .default) -> URL {
+        let new = base.appendingPathComponent(name, isDirectory: true)
+        let old = base.appendingPathComponent(legacyName, isDirectory: true)
+        var isDir: ObjCBool = false
+        if !fm.fileExists(atPath: new.path), fm.fileExists(atPath: old.path, isDirectory: &isDir), isDir.boolValue {
+            try? fm.moveItem(at: old, to: new)
+        }
+        return new
+    }
+}

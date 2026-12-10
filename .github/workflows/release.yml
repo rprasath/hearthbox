@@ -1,0 +1,52 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the build number is the commit count
+      - name: Use the newest Xcode on the runner
+        run: |
+          XCODE="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+      - name: Choose features the runner's SDK can build
+        run: |
+          if swift build; then echo "FLAGS=" >> "$GITHUB_ENV"
+          else echo "Building without Apple Intelligence (SDK too old)"
+               echo "FLAGS=-Xswiftc -DNO_APPLE_INTELLIGENCE" >> "$GITHUB_ENV"
+               echo "NO_APPLE_INTELLIGENCE=1" >> "$GITHUB_ENV"; fi
+      - name: Test
+        run: swift test $FLAGS
+      - name: Build app, zip and disk image
+        run: VERSION="${GITHUB_REF_NAME#v}" scripts/make-app.sh
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          cat > notes.md <<NOTES
+          ## Install
+          1. Download **Hearthbox-$V.dmg** (or the .zip), open it and drag Hearthbox to Applications.
+          2. The first time, right-click Hearthbox in Applications and choose **Open**, then **Open** again.
+             (Or open it once, then System Settings > Privacy & Security > **Open Anyway**.)
+
+          Hearthbox is open source and free. It is signed ad hoc, not notarized: there is no paid Apple
+          developer account behind it, so macOS asks once before the first launch.
+          Hearthbox checks this page for new versions (Settings > General to turn that off).
+          NOTES
+          if [ -n "${NO_APPLE_INTELLIGENCE:-}" ]; then
+            echo "" >> notes.md
+            echo "_This build was made without Apple Intelligence and face grouping (the build machine's SDK lacks them)._" >> notes.md
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/Hearthbox-$V.dmg dist/Hearthbox-$V.zip \
+            --title "Hearthbox $V" --notes-file notes.md --generate-notes

@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use the newest Xcode on the runner
+        run: |
+          XCODE="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+      - name: Build
+        # Apple Intelligence and face grouping need newer SDKs than some runners have: if the full
+        # build fails, build again with them compiled out (the app checks at run time anyway).
+        run: |
+          if swift build; then echo "FLAGS=" >> "$GITHUB_ENV"
+          else echo "Full build failed; building without Apple Intelligence"
+               swift build -Xswiftc -DNO_APPLE_INTELLIGENCE
+               echo "FLAGS=-Xswiftc -DNO_APPLE_INTELLIGENCE" >> "$GITHUB_ENV"; fi
+      - name: Test
+        run: swift test $FLAGS

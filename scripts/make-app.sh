@@ -1,0 +1,67 @@
+#!/bin/bash
+# Builds a release Hearthbox.app in ./dist, ad-hoc signed (no paid Apple Developer ID, so it is not
+# notarized), plus dist/Hearthbox-<version>.zip and dist/Hearthbox-<version>.dmg for GitHub Releases.
+#
+#   scripts/make-app.sh                 # version 0.2.0 (or $VERSION), build number = git commit count
+#   VERSION=0.3.0 scripts/make-app.sh
+#   NO_APPLE_INTELLIGENCE=1 scripts/make-app.sh   # compile out Apple Intelligence / face grouping
+#                                                 # (for SDKs that lack them, e.g. older CI runners)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+VERSION="${VERSION:-0.2.0}"
+VERSION="${VERSION#v}"
+BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+
+# Command Line Tools alone cannot build the Apple Intelligence parts (no macro plugins): use Xcode if present.
+if [[ -z "${DEVELOPER_DIR:-}" && "$(xcode-select -p 2>/dev/null)" == /Library/Developer/CommandLineTools* ]]; then
+  XCODE="$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1 || true)"
+  if [[ -n "$XCODE" ]]; then export DEVELOPER_DIR="$XCODE/Contents/Developer"; fi
+fi
+
+FLAGS=()
+if [[ -n "${NO_APPLE_INTELLIGENCE:-}" ]]; then FLAGS+=(-Xswiftc -DNO_APPLE_INTELLIGENCE); fi
+swift build -c release ${FLAGS[@]+"${FLAGS[@]}"}
+BIN="$(swift build -c release ${FLAGS[@]+"${FLAGS[@]}"} --show-bin-path)/Hearthbox"
+
+APP=dist/Hearthbox.app
+rm -rf "$APP" dist/Organizer.app dist/Hearthbox-*.zip dist/Hearthbox-*.dmg
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$BIN" "$APP/Contents/MacOS/Hearthbox"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>Hearthbox</string>
+  <key>CFBundleDisplayName</key><string>Hearthbox</string>
+  <key>CFBundleIdentifier</key><string>com.rprasath.hearthbox</string>
+  <key>CFBundleExecutable</key><string>Hearthbox</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+  <key>CFBundleVersion</key><string>${BUILD}</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSHumanReadableCopyright</key><string>Open source · github.com/rprasath/hearthbox</string>
+</dict></plist>
+PLIST
+
+# Ad-hoc signature (no Developer ID), hardened runtime off: macOS asks once on first open.
+codesign --force --deep --sign - "$APP"
+codesign --verify --deep "$APP"
+
+ZIP="dist/Hearthbox-${VERSION}.zip"
+ditto -c -k --keepParent "$APP" "$ZIP"
+
+DMG="dist/Hearthbox-${VERSION}.dmg"
+STAGE="$(mktemp -d)"
+ditto "$APP" "$STAGE/Hearthbox.app"
+ln -s /Applications "$STAGE/Applications"
+hdiutil create -quiet -volname "Hearthbox ${VERSION}" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+rm -rf "$STAGE"
+
+echo "Built $APP (version ${VERSION}, build ${BUILD})"
+echo "      $ZIP"
+echo "      $DMG"

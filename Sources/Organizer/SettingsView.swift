@@ -1,0 +1,256 @@
+import OrganizerCore
+import SwiftUI
+
+/// The tabs of Hearthbox > Settings… (⌘,). Other screens link here instead of repeating controls.
+enum SettingsTab: String, CaseIterable {
+    case general, aiSearch, backup, privacy, review
+}
+
+struct SettingsView: View {
+    @EnvironmentObject var model: AppModel
+    @AppStorage("settingsTab") private var tab = SettingsTab.general.rawValue
+
+    var body: some View {
+        TabView(selection: $tab) {
+            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsTab.general.rawValue)
+            AISearchSettings().tabItem { Label("AI & Search", systemImage: "sparkle.magnifyingglass") }.tag(SettingsTab.aiSearch.rawValue)
+            BackupSettings().tabItem { Label("Backup", systemImage: "externaldrive.badge.checkmark") }.tag(SettingsTab.backup.rawValue)
+            PrivacySettings().tabItem { Label("Privacy", systemImage: "hand.raised") }.tag(SettingsTab.privacy.rawValue)
+            ReviewSettings().tabItem { Label("Review", systemImage: "tray.2") }.tag(SettingsTab.review.rawValue)
+        }
+        .environmentObject(model)
+        .frame(width: 600)
+        .onChange(of: model.config) { _, _ in model.saveConfig() }
+    }
+}
+
+/// A button that opens Settings at a tab (used on screens that used to repeat a setting).
+struct SettingsButton: View {
+    let title: String
+    let tab: SettingsTab
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Button(title) {
+            UserDefaults.standard.set(tab.rawValue, forKey: "settingsTab")
+            openSettings()
+        }
+    }
+}
+
+/// The chosen folders, with Add and Remove (Setup and Settings > General).
+struct FolderListEditor: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(model.config.folders) { f in
+                HStack(spacing: 10) {
+                    Image(systemName: f.isExternal ? "externaldrive" : "folder").foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(f.name)
+                        Text((f.path as NSString).abbreviatingWithTildeInPath).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                    Spacer()
+                    if model.deniedFolders.contains(where: { $0 == f.path || $0.hasPrefix(f.path + "/") }) {
+                        Label("No access", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
+                            .help("macOS is not letting Hearthbox read all of this folder. See below for how to allow it.")
+                    }
+                    Text(f.role.label).font(.caption).padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Capsule().fill(Color.secondary.opacity(0.15)))
+                    Button { model.removeFolder(f) } label: { Image(systemName: "minus.circle") }
+                        .buttonStyle(.borderless).accessibilityLabel("Remove \(f.name)")
+                }
+            }
+            Menu("Add Folder") {
+                Button("Scan my whole Mac…") { model.addWholeMac() }
+                Divider()
+                Button("Photos folder…") { model.pickFolder(role: .photos) }
+                Button("Documents folder…") { model.pickFolder(role: .documents) }
+                Button("Backup drive…") { model.pickFolder(role: .backup) }
+            }
+            .fixedSize()
+            if !model.deniedFolders.isEmpty { AccessDeniedHelp(denied: model.deniedFolders) }
+        }
+    }
+}
+
+/// Where organized files go and how photos are arranged (Setup and Settings > General).
+struct OrganizeChoices: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        Picker("Organized files go", selection: $model.config.organizeMode) {
+            Text("In place: tidy subfolders inside each folder").tag(OrganizeMode.inPlace)
+            Text("One library folder: gather everything in one place").tag(OrganizeMode.libraryFolder)
+        }
+        .pickerStyle(.radioGroup)
+        if model.config.organizeMode == .libraryFolder {
+            LabeledContent("Library folder") {
+                HStack {
+                    Text(model.config.libraryPath.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "Not chosen yet")
+                        .foregroundStyle(model.config.libraryPath == nil ? .secondary : .primary)
+                        .lineLimit(1).truncationMode(.middle)
+                    Button("Choose…") { model.pickLibraryFolder() }
+                }
+            }
+        }
+        Picker("Arrange photos and videos", selection: $model.config.photoLayout) {
+            Text("By year and month").tag(PhotoLayout.byYear)
+            Text("By event").tag(PhotoLayout.byEvent)
+        }
+        Toggle("Rename camera-named photos by date (IMG_1234.HEIC → 2024-12-22 18.14.05.heic)",
+               isOn: $model.config.renamePhotosByDate)
+    }
+}
+
+private struct GeneralSettings: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        Form {
+            Section("Folders") { FolderListEditor() }
+            Section("Organizing") {
+                OrganizeChoices()
+                Picker("Document folders", selection: $model.config.documentLayout) {
+                    ForEach(DocumentLayout.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Toggle("Add topic and person as Finder tags", isOn: $model.config.tagDocumentsInFinder)
+            }
+            Section("Updates") {
+                Toggle("Check for new versions once a day", isOn: $model.config.checkForUpdates)
+                HStack {
+                    Text("Hearthbox \(AppModel.currentVersion). Asks GitHub only; nothing about you is sent.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Check Now") { model.checkForUpdates(userAsked: true) }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(minHeight: 520)
+    }
+}
+
+private struct AISearchSettings: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        Form {
+            Section("On-device AI") {
+                LabeledContent("Reads documents with", value: model.aiEngineName)
+                LabeledContent("Reads search questions with", value: model.questionEngineName)
+                Text("Everything runs on this Mac. Apple Intelligence is used when this Mac has it; otherwise keyword rules.")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Spacer()
+                    Button("Read All Documents Again") { model.readAllAgain() }
+                        .help("Forget the AI's suggestions and read every document again in the background")
+                }
+            }
+            Section("Spotlight") {
+                Toggle("Show photos and documents in Spotlight", isOn: Binding(get: { model.config.spotlightEnabled }, set: { model.setSpotlight($0) }))
+                Text("Opening a Spotlight result opens Hearthbox at that item. Sensitive documents follow the Privacy tab.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Don't read these folders") {
+                if model.config.searchExcludedFolders.isEmpty { Text("None").foregroundStyle(.secondary) }
+                ForEach(model.config.searchExcludedFolders, id: \.self) { p in
+                    HStack {
+                        Image(systemName: "folder")
+                        Text((p as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Button { model.setSearchExclusions(model.config.searchExcludedFolders.filter { $0 != p }) } label: {
+                            Image(systemName: "minus.circle")
+                        }.buttonStyle(.borderless).accessibilityLabel("Stop leaving out \(p)")
+                    }
+                }
+                HStack {
+                    Text("Names and dates of files in these folders stay searchable. \(model.searchIndexedCount.formatted()) files searchable.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Add Folder…") { model.addSearchExclusion() }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(minHeight: 460)
+    }
+}
+
+private struct BackupSettings: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        Form {
+            Section("Backup drive") {
+                LabeledContent("Copy to") {
+                    HStack {
+                        Text(model.config.backupFolder.map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? "No backup drive chosen")
+                            .foregroundStyle(model.config.backupFolder == nil ? .secondary : .primary)
+                            .lineLimit(1).truncationMode(.middle)
+                        Button("Choose…") { model.pickFolder(role: .backup) }
+                    }
+                }
+                Toggle("Back up automatically when the drive is plugged in", isOn: $model.config.autoBackupWhenDriveConnected)
+            }
+            Section("Checking old copies") {
+                Picker("Re-check every copy about", selection: $model.config.backupVerifyFraction) {
+                    Text("Every week").tag(1.0 / 7)
+                    Text("Every month").tag(1.0 / 30)
+                    Text("Every three months").tag(1.0 / 90)
+                }
+                Text("Each backup re-reads a slice of older copies on the drive and compares fingerprints, so damage is found and the file copied again. Assumes about one backup a day.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(minHeight: 300)
+    }
+}
+
+private struct PrivacySettings: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        Form {
+            Section("Place names") {
+                Toggle("Look up place names for photo locations", isOn: Binding(get: { model.config.lookUpPlaceNames }, set: { model.setLookUpPlaceNames($0) }))
+                Text("Place names come from Apple Maps: Hearthbox sends rounded locations (about 10 km), never photos. Each place is looked up once.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Spotlight") {
+                Toggle("Include tax, medical and ID documents in Spotlight",
+                       isOn: Binding(get: { model.config.spotlightIncludesSensitive }, set: { model.setSpotlightIncludesSensitive($0) }))
+                Text("Off: documents about tax, health or identity, and any with an ID number (PAN, Aadhaar, passport, account numbers), stay out of Spotlight, where their text could show to anyone at this Mac. They are still found in Hearthbox's own search.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Your data") {
+                Text("The library index, thumbnails and settings stay in Application Support on this Mac, readable only by your user account. Nothing is uploaded.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(minHeight: 300)
+    }
+}
+
+private struct ReviewSettings: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        Form {
+            Section("Review") {
+                Toggle("Move items parked for over 30 days to the Trash", isOn: $model.config.autoTrashReview)
+                Text("Checked each time Hearthbox opens. Off unless you turn it on. Finder's Put Back still works from the Trash.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let root = model.config.reviewRoot {
+                    LabeledContent("Review folder", value: (root as NSString).abbreviatingWithTildeInPath)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(minHeight: 220)
+    }
+}

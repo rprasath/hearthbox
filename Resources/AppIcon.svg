@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F4A259"/>
+      <stop offset="1" stop-color="#D9642E"/>
+    </linearGradient>
+    <linearGradient id="box" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFF8EE"/>
+      <stop offset="1" stop-color="#F3E6D3"/>
+    </linearGradient>
+  </defs>
+  <!-- macOS icon grid: 824px rounded square centred in 1024 canvas -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <!-- photo peeking out of the box, tilted -->
+  <g transform="rotate(-10 430 420)">
+    <rect x="300" y="270" width="290" height="230" rx="18" fill="#FFFFFF"/>
+    <rect x="318" y="288" width="254" height="172" rx="8" fill="#8FC3E8"/>
+    <circle cx="520" cy="335" r="26" fill="#FFD36B"/>
+    <path d="M318 460 L400 372 L455 425 L500 385 L572 460 Z" fill="#6FAF6B"/>
+  </g>
+  <!-- document peeking out, tilted the other way -->
+  <g transform="rotate(9 610 400)">
+    <rect x="520" y="250" width="210" height="270" rx="16" fill="#FFFFFF"/>
+    <rect x="555" y="300" width="140" height="18" rx="9" fill="#E3D6C3"/>
+    <rect x="555" y="340" width="120" height="18" rx="9" fill="#E3D6C3"/>
+    <rect x="555" y="380" width="140" height="18" rx="9" fill="#E3D6C3"/>
+  </g>
+  <!-- the box: front panel -->
+  <path d="M250 470 H774 V760 Q774 800 734 800 H290 Q250 800 250 760 Z" fill="url(#box)"/>
+  <!-- box rim -->
+  <rect x="226" y="440" width="572" height="70" rx="22" fill="#FFFDF8"/>
+  <!-- heart on the box front: the hearth / family -->
+  <path d="M512 742 C512 742 420 686 420 628 C420 596 446 574 474 574 C492 574 505 583 512 596 C519 583 532 574 550 574 C578 574 604 596 604 628 C604 686 512 742 512 742 Z" fill="#E4572E"/>
+</svg>

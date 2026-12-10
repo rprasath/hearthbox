@@ -1,0 +1,254 @@
+# Hearthbox
+
+A native Mac app that organizes personal photos and documents and keeps two copies of everything.
+
+## Install
+
+1. Download **Hearthbox-x.y.z.dmg** (or the `.zip`) from the
+   [latest release](https://github.com/rprasath/hearthbox/releases/latest).
+2. Open the disk image and drag **Hearthbox** onto **Applications**.
+3. The first time only: in Applications, **right-click Hearthbox > Open**, then click **Open** again.
+   If macOS only offers to move it to the Trash, click **Done**, then open
+   **System Settings > Privacy & Security**, scroll to Security and click **Open Anyway** next to Hearthbox.
+
+Or, in Terminal, clear the download flag once and open it normally:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Hearthbox.app
+```
+
+Why the extra step: Hearthbox is free and open source and is signed *ad hoc*, not with a paid Apple Developer ID,
+so it is **not notarized** and macOS asks you to confirm it once. Requires macOS 14 or later (Apple Intelligence
+features need macOS 26, face grouping macOS 27).
+
+**Updates**: Hearthbox checks GitHub for a new release once a day (Settings > General to turn it off; it sends
+nothing about you) and **Hearthbox > Check for Updates…** checks now. To update, download the new version and
+replace the app in Applications; your library and settings are kept.
+
+The sidebar: **Today** and **Search** (⌘F) at the top, then collapsible sections (remembered, like the selected row):
+**Photos** (Library, People on macOS 27+, Memories, Places, Similar shots, Duplicates), **Documents** (All documents,
+To sort, By person, Duplicates), **Mac Cleanup** (Free up space, Downloads & Desktop, Disk space) and **Safety & Setup**
+(Backup, Review, History, Your folders). Background work and its Pause/Resume stay at the bottom. **Settings** (⌘,)
+holds every option: General, AI & Search, Backup, Privacy and Review.
+
+- **Today**: the first screen. One card for each thing worth doing (documents to sort, space in duplicates, similar
+  shots, what is parked in Review, how old the last backup is, files only in iCloud), each with one button.
+- **Setup** in two steps: choose folders (macOS's privacy prompts are explained before they appear, and a folder
+  macOS refused shows how to allow it), then see what the quick scan found and choose how to organize.
+
+- **Photos** (like Apple Photos): **Years** shows big cover cards (the best photo, counts, top places); click to
+  drill into **Months**, then **Days**, with a back crumb; or see **All Photos**. Pinch, ⌘+/⌘− or the slider for
+  3–15 photos per row (the photo under the pointer stays put). Long months and days collapse to one row with
+  "Show all N" (remembered). A timeline down the right edge jumps through time. Square or whole-photo tiles.
+  Filters: Everything, Photos, Videos, Favorites, Screenshots, People. Click/⇧/⌘/drag to select; a floating bar
+  offers Favorite, Add to album and Move to Review. Space opens Quick Look; Delete moves to Review (after the
+  preview). The viewer zooms (pinch, double-click for 100%), pans, moves with arrows or swipes, plays videos, has a
+  favorite heart (.) and a slideshow (S).
+- **Similar shots**: photos taken within about 2 minutes that look alike (Vision feature prints; a looser bar
+  inside 15-second bursts) become a stack, shown in the library as one tile with an "N similar" badge. Each shot is
+  scored (Apple's aesthetics score on macOS 15+, sharpness, face capture quality, eyes open, resolution); the best
+  is ticked with reasons ("Sharpest · everyone's eyes open · 12 MP"). Tick more to keep them; the rest go to Review.
+- **Free up space**: photos without family (at least one face and no family face; photos with no faces are never
+  included; named people count as family, and any group can be marked or unmarked), screenshots and utility
+  photos, and videos over 500 MB. Untick to keep; the rest go to Review.
+- **Memories**: albums made from the library (nothing moves): "<child> growing up" with ages from the Family
+  profile, trips (over 100 km from home), On this day, Best of each year, and your own albums. **Timeline video**:
+  a 1080p MP4 in `~/Movies/Hearthbox` with slow pans and zooms, optional clips, age/date captions and your music
+  (trimmed and faded), 1, 3 or 5 minutes, made in the background with progress and Cancel.
+- **Places**: a map with clustered pins and a list of places by count; click either to see the photos. Place
+  names are **off by default**: when you turn them on, rounded locations (about 10 km) are sent to Apple Maps to get
+  a name, slowly and once per area, and kept in the index. Photos themselves never leave the Mac.
+- **Duplicates**: finds exact copies of photos, videos and documents (same fingerprint) and the same photo saved
+  at a different quality (perceptual hash). Photos → Duplicates lists photos and videos; Documents → Duplicates
+  lists documents and any other files. Keeps the best copy; extras go to **Review**, never deleted. A look-alike
+  group is built around the copy it keeps: every other copy is within a few bits of that photo, so similar (but
+  different) shots are never chained together. The RAW and JPEG of one shot, and the two halves of a Live Photo,
+  are never called duplicates of each other.
+- **Documents**: **All documents** lists every document by topic folder, filtered by name or the text inside.
+  **To sort**: the AI reads PDFs, Word, RTF and text files and suggests a topic folder (Tax, Medical, Work…) and
+  clear names. Nothing moves until you approve. Corrections are remembered. **By person** shows each family
+  profile with their documents (assigned to them, or mentioning their name or nicknames).
+- **Backup**: mirrors your folders to an external drive, copies only new or changed files, moves files on
+  the drive when you moved them on the Mac, verifies every copy by fingerprint, and re-checks a slice of old
+  copies on each run. Never deletes on the drive.
+- **Renames**: files with meaningless names (GUIDs, `IMG_1234`, `Scan 12`, `document(3)`, WhatsApp names…) get a
+  suggested clear name, e.g. `2024-03 HDFC Bank Statement.pdf`. Photos can optionally be renamed to their capture
+  date (`2024-12-22 18.14.05.heic`, off by default).
+- **Family** (Documents → By person): a profile for each family member (name, aliases, relationship, date of birth, employer or school,
+  emails, phones, and the **last 4 characters only** of PAN, Aadhaar, passport, insurance policy and bank account
+  numbers). Documents get a **Person**: a deterministic matcher looks for these details first; only when it is
+  unsure does Apple Intelligence pick a person (it sees names, aliases and relationships, never IDs or contacts).
+  The keyword engine uses the matcher only. Changing a profile re-checks documents in the background. You can
+  set the person by hand; that choice is kept.
+- **Document folders** (Documents → Folder layout): `Topic`, `Person/Topic` or `Topic/Person`. Documents with no
+  person go to `Shared`. Approved documents can also get their topic and person as Finder tags.
+- **People** (macOS 27+): finds faces in photos in the background with Apple's MediaIntelligence face grouping.
+  Name a group, link it to a family member, merge groups, remove a wrong face. Names are stored per face, so they
+  survive re-grouping. Filter the library by person, see people in the viewer's info panel, and optionally tag
+  photos in Finder. On older macOS the screen explains why it is unavailable.
+- **Downloads & Desktop clean-up**: installers (`.dmg`, `.pkg`, `.zip`…) older than 30 days, screenshots, and files
+  not opened or changed for over a year. Move them to the Review folder or sort them into the library.
+- **Disk Space**: space by kind, largest files and folders, and how much duplicates and clean-up could free.
+- **Organize Photos** sorts photos **and videos** by date (or event). The plan preview lists the folders the files
+  come from: untick a folder, or single files, before you confirm.
+- **Plan preview**: every move, rename or tag shows a summary first (e.g. "Move 214 photos from Downloads to
+  Photos/2024 · Rename 12 files · Tag 40 files with Amma") and nothing changes until you confirm.
+- **Files that belong together move together**: a Live Photo (`IMG_1.HEIC` + `IMG_1.MOV`), a RAW+JPEG pair
+  (`DSC_1.NEF` + `DSC_1.JPG`) and sidecars (`.aae` edits, `.xmp`) always go to the same folder with the same new name,
+  only the extension differs. If the photo stays, its companions stay too.
+
+## Safety
+
+- **Undo**: Edit > **Undo Last Move** (⌥⌘Z) puts back the last batch of moves, renames and Finder tags, even after
+  a relaunch. ⌘Z and ⇧⌘Z are left to text fields, so undoing your typing never moves files.
+- **History** (Safety & Setup > History): every batch Hearthbox ever made, with its date, what it was ("Organized
+  photos and videos", "Moved 12 extra copies to Review") and how many files, each with its own Undo.
+- **Review** (Safety & Setup > Review): files are parked, never deleted. They live in a `Hearthbox Review` folder
+  (in the library folder, or in your first photos / whole-Mac / documents folder), one subfolder per reason
+  (Duplicates, Similar shots, Cleanup…). The Review screen lists them by reason: **Restore** puts them back where they
+  were (and can itself be undone); **Move to Trash** asks first, and Finder's Put Back still works. An option
+  (off by default) moves items parked for over 30 days to the Trash when Hearthbox opens. Files parked by older
+  versions in `Review (duplicates)` show up here too; that folder is left as it is.
+- **Crash-safe moves**: each move is written to the journal before the file moves and marked done once the index
+  follows. If the Mac crashes in between, the next launch finishes the move (so Undo still works) or forgets one
+  that never happened.
+- **iCloud-only files** ("Optimize Mac Storage"): a file whose content is only in iCloud is never opened, so
+  Hearthbox never downloads your iCloud Drive. It is indexed from its name, size and dates, shown with a cloud
+  badge, and left out of duplicates, backup, thumbnails, faces and text reading, with a count on those screens.
+  Once you download it, the next scan reads it like any other file.
+
+## Scan my whole Mac
+
+"Scan my whole Mac" (setup screen, or **Add folder** in the sidebar) adds your home folder and, if you agree to each,
+every external drive as **Photos & documents** folders. The scanner skips:
+
+- hidden files and folders, app bundles and other packages (`.app`, `.photoslibrary`…). Pages, Keynote, Numbers
+  and `.rtfd` documents saved as packages are indexed as one document.
+- `~/Library`, `Applications`, `System` and other system folders at the top of the home folder or a drive
+- `.Trash`, caches (`Caches`, `cache`, `.cache`), `DerivedData`, `node_modules`, `.git`, Time Machine and iPhone backups
+- the Review folders, the backup copy, and chosen folders nested inside another (scanned on their own)
+- images under 20 KB (icons and thumbnails)
+
+Only photos, videos and documents are indexed.
+
+## Two-phase scanning
+
+1. **Quick scan** (minutes): lists every file with its size, date and photo details (EXIF date, size, GPS). The
+   library is usable straight away.
+2. **Background queue**: fingerprints (SHA-256, plus a perceptual hash for photos), then the AI reads documents.
+   It runs at low priority in small batches, waits while Low Power Mode is on, and can be paused from the
+   sidebar or toolbar. Progress lives in the database, so it resumes after a restart. Changed files go back into
+   the queue. On macOS 27 it also finds faces in photos. Duplicates and backup only use files that have a fingerprint and say how many are still waiting.
+   The Documents screen fills in as results arrive.
+
+## AI
+
+Document topics come from a `TopicClassifier`:
+
+| Engine | When |
+| --- | --- |
+| `AppleIntelligenceClassifier` | macOS 26+ on Apple silicon with Apple Intelligence on. Private, free, offline. |
+| `KeywordClassifier` | Every other Mac, and as a fallback if the model fails. |
+
+Both suggest a topic and, for meaningless file names, a new name. The keyword engine builds names as
+`<yyyy-MM-dd> <Topic> <first words of the document>`. Results are stored in the index (`doc_analysis` table).
+
+To add a downloadable open-source model (for example with MLX), implement `TopicClassifier` and return it
+from `Classifiers.best`.
+
+## Search
+
+Search (sidebar, toolbar or ⌘F) finds photos and documents by what is in them, all on this Mac:
+
+- **Photos:** things and scenes from Vision (beach, dog, birthday cake, with everyday synonyms such as
+  puppy → dog), words in the photo (OCR), named people from face groups, place names and dates.
+- **Documents:** the full text of every page (PDF, Word, RTF, text, Pages/Numbers/Keynote, Excel and
+  PowerPoint), scanned pages read with OCR, names, organisations, places, dates, amounts, emails, phone
+  numbers and ID numbers (stored masked, last 4 only), linked to Family profiles.
+- **Filters:** type `person:Arjun`, `place:Goa`, `kind:photos`, `topic:Finance`, `2023`, `2019-2021`,
+  `from:2024-03 to:2024-05`, or pick them from the menus; they show as chips.
+- **Ask in plain English:** a sentence ("photos of Arjun with the dog in Goa last summer") is turned into
+  chips by Apple Intelligence when the Mac has it, otherwise by simple rules. Press Return or click Ask.
+- **Spotlight:** results also appear in Spotlight and open in Hearthbox (Search settings → Show in Spotlight).
+- **Leave folders out** (Search settings): their files' text and contents are never read.
+
+Text is read in the background queue at low priority (SQLite FTS5 index, schema version 5).
+Photo search by free description (MobileCLIP) is not included: Apple's MobileCLIP weights are licensed
+for research only.
+
+## Build and run
+
+Requires macOS 14+ and Xcode 16+ (Xcode 26 for Apple Intelligence). Build with Xcode's toolchain: if
+`xcode-select -p` shows `/Library/Developer/CommandLineTools`, either run
+`sudo xcode-select -s /Applications/Xcode.app/Contents/Developer` once or prefix commands with
+`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
+
+```sh
+swift test             # core engine tests
+swift run Hearthbox    # run the app
+scripts/make-app.sh    # dist/Hearthbox.app + Hearthbox-<version>.zip + .dmg (VERSION=0.3.0 to override)
+```
+
+Releases: pushing a tag `v*` runs `.github/workflows/release.yml`, which tests, builds and attaches the zip and DMG
+to a GitHub Release. `ci.yml` builds and tests every pull request and push to main. If the build machine's SDK
+lacks Apple Intelligence or face grouping, the build compiles them out (`NO_APPLE_INTELLIGENCE=1`).
+
+Or open `Package.swift` in Xcode and press Run.
+
+To install, copy `dist/Hearthbox.app` to `/Applications`. `ORGANIZER_DATA_DIR` still works as another name for
+`HEARTHBOX_DATA_DIR`.
+
+## Layout
+
+- `Sources/OrganizerCore`: index (SQLite), scanner, fingerprints, duplicate finder, events, documents AI,
+  backup engine, file mover with undo. No UI; fully unit tested.
+- `Sources/Organizer`: SwiftUI app (setup, library, viewer, people, family, duplicates, documents, clean-up,
+  disk space, backup).
+
+App data lives in `~/Library/Application Support/Hearthbox/` (`index.sqlite`, `config.json`). The app used to be
+called Organizer: on first launch its old `Application Support/Organizer` folder is moved to the new name, so
+nothing is lost. The index upgrades
+itself from earlier versions on first launch (schema version 3 adds family profiles, people in documents, faces
+and tag history; version 4 adds favorites, video lengths, photo scores, similar-shot stacks, family marks,
+albums and place names). Face-grouping data lives in `Faces/` in the same folder.
+
+Thumbnails are cached on disk in `Thumbnails/` (two sizes, 320 and 1024 px, keyed by path, size and change date),
+made in the background newest first, trimmed to 2 GB (least recently seen first) and cleaned when files leave the
+index; a memory cache sits in front. Delete the folder at any time; it is rebuilt.
+
+Scroll benchmark: `open -n --env ORGANIZER_PERF=/tmp/perf.json --env
+HEARTHBOX_DATA_DIR=<test data> dist/Hearthbox.app` scrolls the grid twice (cold, then warm), writes frame times
+and memory to the file and quits. On 20,000 photos (3000×2250 JPEGs) both passes ran at 120 fps with p99 frames of
+8.3 ms, 0–2 hitches per pass, under 1% blank cells and 420–460 MB of memory; the grid cache for 20,000 photos is
+about 340 MB.
+
+To try the app without touching that data (for example on test folders), give it another data folder:
+
+```sh
+HEARTHBOX_DATA_DIR=~/HearthboxTest swift run Hearthbox
+open -n --env HEARTHBOX_DATA_DIR=$HOME/HearthboxTest dist/Hearthbox.app
+```
+
+Unit tests never use the data folder: they work on in-memory or temporary databases.
+
+## Privacy
+
+- Everything runs on the Mac; the only network calls are the optional place-name lookup (off by default) and the
+  once-a-day update check (GitHub, nothing about you is sent; Settings > General).
+- Documents about tax, health or identity, and any with an ID number in them (PAN, Aadhaar, passport, account
+  numbers), are kept **out of Spotlight** by default, where their text would show to anyone at the Mac. They stay
+  searchable inside Hearthbox. Settings > Privacy can include them.
+- The data folder (`~/Library/Application Support/Hearthbox`) is readable only by your user account (folder 0700,
+  index and settings 0600).
+- Later, with the App Store build: the App Sandbox (it moves the data into a container, so it waits for that
+  release) and an encrypted index (SQLCipher).
+
+## App Store notes (later)
+
+The app stores security-scoped bookmarks for every folder the user picks, so it works inside the App
+Sandbox. Publishing needs an Xcode app target with the sandbox entitlements
+`com.apple.security.files.user-selected.read-write` and `com.apple.security.files.bookmarks.app-scope`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
