@@ -9,7 +9,7 @@ extension TempDir {
         let u = url.appendingPathComponent(rel)
         try! FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
         var data = Data(count: bytes)
-        data.withUnsafeMutableBytes { buf in
+        data.withUnsafeMutableBytes { (buf: UnsafeMutableRawBufferPointer) in
             for i in 0..<bytes { buf[i] = UInt8.random(in: 0...255) }
         }
         try! data.write(to: u)

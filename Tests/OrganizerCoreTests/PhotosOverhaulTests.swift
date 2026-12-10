@@ -260,10 +260,15 @@ final class ShotTests: XCTestCase {
     func testSharpnessFindsBlur() throws {
         // A checkerboard is sharp; the same board blurred is not.
         let w = 64, h = 64
-        let sharp = (0..<(w * h)).map { i -> UInt8 in ((i % w) / 4 + (i / w) / 4) % 2 == 0 ? 0 : 255 }
+        let sharp: [UInt8] = (0..<(w * h)).map { (i: Int) -> UInt8 in
+            let cell: Int = (i % w) / 4 + (i / w) / 4
+            return cell % 2 == 0 ? 0 : 255
+        }
         var soft = sharp
         for y in 1..<(h - 1) { for x in 1..<(w - 1) {
-            let s = [-w - 1, -w, -w + 1, -1, 0, 1, w - 1, w, w + 1].map { Int(sharp[y * w + x + $0]) }.reduce(0, +)
+            let offsets: [Int] = [-w - 1, -w, -w + 1, -1, 0, 1, w - 1, w, w + 1]
+            var s = 0
+            for o in offsets { s += Int(sharp[y * w + x + o]) }
             soft[y * w + x] = UInt8(s / 9)
         } }
         let a = Sharpness.laplacianVariance(gray: sharp, width: w, height: h)
