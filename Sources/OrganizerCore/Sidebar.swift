@@ -6,7 +6,7 @@ public enum SidebarItem: String, CaseIterable, Hashable, Sendable {
     // Photos
     case library, people, memories, places, similar, photoDuplicates
     // Documents
-    case allDocuments, toSort, byPerson, documentDuplicates
+    case allDocuments, ask, toSort, byPerson, documentDuplicates
     // Mac cleanup
     case freeUp, cleanup, space
     // Safety & setup

@@ -2,7 +2,7 @@ import Foundation
 
 /// What a Hearthbox notification says, and when one is due. The app posts them; the rules here are tested.
 public struct Notice: Equatable, Sendable {
-    public enum Kind: String, Sendable { case backupFinished, backupFailed, automation, backupOverdue }
+    public enum Kind: String, Sendable { case backupFinished, backupFailed, automation, backupOverdue, importantDate }
     public var kind: Kind
     public var title: String
     public var body: String
@@ -41,6 +41,14 @@ public enum Notices {
         let text = label.hasPrefix("Automation: ") ? String(label.dropFirst("Automation: ".count)) : label
         return Notice(kind: .automation, title: "Hearthbox filed \(count.formatted()) file\(count == 1 ? "" : "s")",
                       body: text + ". History can undo it.", target: .history)
+    }
+
+    /// Important dates coming up: one notice, the soonest first.
+    public static func importantDates(_ lines: [String]) -> Notice? {
+        guard let first = lines.first else { return nil }
+        if lines.count == 1 { return Notice(kind: .importantDate, title: "Coming up", body: first, target: .today) }
+        return Notice(kind: .importantDate, title: "\(lines.count) dates coming up",
+                      body: lines.prefix(3).joined(separator: "\n") + (lines.count > 3 ? "\n…" : ""), target: .today)
     }
 
     /// The reminder, or nil when it is not due: a backup is set up, the last one is over 7 days

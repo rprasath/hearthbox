@@ -2,14 +2,14 @@
 # Builds a release Hearthbox.app in ./dist, ad-hoc signed (no paid Apple Developer ID, so it is not
 # notarized), plus dist/Hearthbox-<version>.zip and dist/Hearthbox-<version>.dmg for GitHub Releases.
 #
-#   scripts/make-app.sh                 # version 0.3.0 (or $VERSION), build number = git commit count
-#   VERSION=0.3.0 scripts/make-app.sh
+#   scripts/make-app.sh                 # version 0.4.0 (or $VERSION), build number = git commit count
+#   VERSION=0.4.0 scripts/make-app.sh
 #   NO_APPLE_INTELLIGENCE=1 scripts/make-app.sh   # compile out Apple Intelligence / face grouping
 #                                                 # (for SDKs that lack them, e.g. older CI runners)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="${VERSION:-0.3.0}"
+VERSION="${VERSION:-0.4.0}"
 VERSION="${VERSION#v}"
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 
@@ -45,6 +45,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPhotoLibraryUsageDescription</key><string>Hearthbox shows your Photos library next to your folders and finds folder copies of photos that are already in it. It only reads: the library is never changed and nothing is downloaded from iCloud.</string>
+  <key>NSRemindersFullAccessUsageDescription</key><string>Hearthbox adds a reminder when you choose Add to Reminders for an expiry, renewal or due date.</string>
+  <key>NSRemindersUsageDescription</key><string>Hearthbox adds a reminder when you choose Add to Reminders for an expiry, renewal or due date.</string>
   <key>NSAppleEventsUsageDescription</key><string>Hearthbox asks Photos to show an item when you choose Open in Photos.</string>
   <key>NSServices</key>
   <array>

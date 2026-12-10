@@ -10,8 +10,21 @@ struct TodayView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text(Date().formatted(date: .complete, time: .omitted)).font(.title3).foregroundStyle(.secondary)
-                Text("\(model.photos.count.formatted()) photos · \(model.videos.count.formatted()) videos · \(model.documents.count.formatted()) documents")
-                    .font(.callout).foregroundStyle(.secondary)
+                HStack {
+                    Text("\(model.photos.count.formatted()) photos · \(model.videos.count.formatted()) videos · \(model.documents.count.formatted()) documents")
+                        .font(.callout).foregroundStyle(.secondary)
+                    Spacer()
+                    ScanWithIPhoneButton().fixedSize()
+                }
+                if !model.upcomingDates.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Coming up", systemImage: "calendar").font(.headline)
+                        UpcomingDatesList(dates: Array(model.upcomingDates.prefix(8)))
+                        if model.upcomingDates.count > 8 {
+                            Text("and \(model.upcomingDates.count - 8) more in By Person").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 if cards.isEmpty {
                     ContentUnavailableView("All done", systemImage: "checkmark.circle",
                                            description: Text("Nothing needs you right now. Background work keeps going on its own."))

@@ -142,8 +142,15 @@ public struct FileMover: Sendable {
     public func reconcile() throws -> Int {
         let fm = FileManager.default
         var settled = 0
-        for r in try index.db.query("SELECT id, from_path, to_path FROM moves WHERE status='pending' ORDER BY id") {
+        for r in try index.db.query("SELECT id, from_path, to_path, op FROM moves WHERE status='pending' ORDER BY id") {
             guard let id = r.int("id"), let from = r.string("from_path"), let to = r.string("to_path") else { continue }
+            if r.string("op") == "restore" {
+                // A restore copies (the backup stays): done if the copy reached its place.
+                if fm.fileExists(atPath: to) { try index.db.execute("UPDATE moves SET status='done' WHERE id=?", [id]) }
+                else { try index.db.execute("DELETE FROM moves WHERE id=?", [id]) }
+                settled += 1
+                continue
+            }
             if fm.fileExists(atPath: to) && !fm.fileExists(atPath: from) {
                 try finish(rowID: id, from: from, to: to, newRoot: Self.rootGuess(for: to, index: index))
             } else {
@@ -170,11 +177,21 @@ public struct FileMover: Sendable {
             untagged += 1
         }
         let rows = try index.db.query(
-            "SELECT id, from_path, to_path FROM moves WHERE batch=? AND undone=0 AND status='done' ORDER BY id DESC", [batch])
+            "SELECT id, from_path, to_path, op FROM moves WHERE batch=? AND undone=0 AND status='done' ORDER BY id DESC", [batch])
         let fm = FileManager.default
         var restored = 0
         for r in rows {
             guard let from = r.string("from_path"), let to = r.string("to_path"), let id = r.int("id") else { continue }
+            if r.string("op") == "restore" {
+                // Undoing a restore: the restored copy goes to the Trash (the backup still has it).
+                if fm.fileExists(atPath: to) {
+                    try fm.trashItem(at: URL(fileURLWithPath: to), resultingItemURL: nil)
+                    _ = try? index.removeTree(to)
+                }
+                try index.db.execute("UPDATE moves SET undone=1 WHERE id=?", [id])
+                restored += 1
+                continue
+            }
             guard fm.fileExists(atPath: to), !fm.fileExists(atPath: from) else { continue }
             try fm.createDirectory(atPath: (from as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
             try fm.moveItem(atPath: to, toPath: from)
@@ -227,7 +244,7 @@ public struct FileMover: Sendable {
     /// Where a file now in `path` was before the newest move that put it there (for Restore).
     public func originalPath(of path: String) throws -> String? {
         try index.db.query("""
-            SELECT from_path FROM moves WHERE to_path=? AND undone=0 AND status='done' ORDER BY id DESC LIMIT 1
+            SELECT from_path FROM moves WHERE to_path=? AND undone=0 AND status='done' AND op='move' ORDER BY id DESC LIMIT 1
             """, [path]).first?.string("from_path")
     }
 

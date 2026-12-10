@@ -76,6 +76,7 @@ struct DocumentsView: View {
         .searchable(text: $search, prompt: "Search documents")
         .toolbar {
             ToolbarItemGroup {
+                ScanWithIPhoneButton(title: "Scan")
                 SettingsButton(title: "Folder Layout…", tab: .general)
                     .help("How approved documents are arranged (\(model.config.documentLayout.label)): change it in Settings > General")
                 Button { model.readAllAgain() } label: { Label("Read again", systemImage: "sparkles") }

@@ -15,6 +15,7 @@ extension AppModel {
         case .backupFinished, .backupFailed: enabled = config.notifyBackup
         case .automation: enabled = config.notifyAutomation
         case .backupOverdue: enabled = config.notifyBackupOverdue
+        case .importantDate: enabled = config.notifyImportantDates
         }
         guard enabled, canNotify else { return }
         let center = UNUserNotificationCenter.current()
@@ -43,11 +44,12 @@ extension AppModel {
     func startOverdueBackupCheck() {
         overdueTimer?.invalidate()
         overdueTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.checkBackupOverdue() }
+            Task { @MainActor in self?.checkBackupOverdue(); self?.checkImportantDateNotices() }
         }
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 60_000_000_000)
             self?.checkBackupOverdue()
+            self?.checkImportantDateNotices()
         }
     }
 

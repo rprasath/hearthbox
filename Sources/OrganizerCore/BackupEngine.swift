@@ -18,6 +18,7 @@ public struct BackupStatus: Sendable {
 }
 
 public struct BackupReport: Sendable {
+    public init() {}
     public var copied = 0
     public var copiedBytes: Int64 = 0
     /// Files that were moved or renamed on the Mac and were moved on the drive too, instead of copied again.
@@ -27,12 +28,17 @@ public struct BackupReport: Sendable {
     public var failed: [String] = []
     /// Files skipped because their content is only in iCloud.
     public var inCloud = 0
+    /// Old "name (2)" copies moved into Versions (once per drive).
+    public var versionsMigrated = 0
+    /// Old versions removed by the keep policy.
+    public var versionsPruned = 0
 }
 
 /// Keeps a second copy of every indexed file on another drive. Only new or changed files
 /// are copied, every copy is checked against its fingerprint, and each run re-checks a
 /// small slice of older copies so the whole drive is verified over time.
-/// It never deletes anything on the backup drive.
+/// It never deletes a current copy; earlier versions of changed files are kept in Versions and
+/// thinned out by the keep policy (daily, weekly, monthly).
 public struct BackupEngine: Sendable {
     public let index: FileIndex
     public init(index: FileIndex) { self.index = index }
@@ -90,6 +96,8 @@ public struct BackupEngine: Sendable {
     }
 
     public func run(roots: [String], destRoot: String, verifyFraction: Double = 1.0 / 30,
+                    allFiles: Bool = false, excludedPaths: Set<String> = [],
+                    versionPolicy: VersionPolicy? = VersionPolicy(),
                     progress: (@Sendable (Int, Int, String) -> Void)? = nil,
                     isCancelled: (@Sendable () -> Bool)? = nil) throws -> BackupReport {
         var report = BackupReport()
@@ -99,7 +107,7 @@ public struct BackupEngine: Sendable {
         // Files still waiting for a fingerprint are copied on a later run, once they can be verified.
         let indexed = try roots.flatMap { try index.files(root: $0) }
         report.inCloud = indexed.filter(\.inCloud).count
-        let allFiles = indexed.filter { !$0.sha256.isEmpty && !$0.inCloud }
+        let indexedFiles = indexed.filter { !$0.sha256.isEmpty && !$0.inCloud }
         let livePaths = Set(indexed.map(\.path))
 
         // Old backup copies whose source is gone (moved/renamed on the Mac), by fingerprint.
@@ -109,7 +117,15 @@ public struct BackupEngine: Sendable {
             if !livePaths.contains(p) { orphanBySha[h] = (p, d) }
         }
 
-        let todo = allFiles.filter { backed[$0.path] != $0.sha256 || !fm.fileExists(atPath: destinationPath(for: $0, destRoot: destRoot, names: names)) }
+        // Copies of changed files used to be kept as "name (2)" next to them: move those to Versions once.
+        let tracked = Set(try index.db.query(
+            "SELECT dest_path FROM backups WHERE dest_root=? UNION SELECT dest_path FROM backup_extras WHERE dest_root=?",
+            [destRoot, destRoot]).compactMap { $0.string("dest_path") })
+        if FileManager.default.fileExists(atPath: destRoot) {
+            report.versionsMigrated = (try? BackupVersions.moveNumberedCopies(destRoot: destRoot, trackedDestPaths: tracked)) ?? 0
+        }
+
+        let todo = indexedFiles.filter { backed[$0.path] != $0.sha256 || !fm.fileExists(atPath: destinationPath(for: $0, destRoot: destRoot, names: names)) }
         for (i, f) in todo.enumerated() {
             if isCancelled?() == true { break }
             progress?(i + 1, todo.count, f.name)
@@ -126,7 +142,7 @@ public struct BackupEngine: Sendable {
                     orphanBySha[f.sha256] = nil
                     report.relocated += 1
                 } else {
-                    try copyVerified(from: f.path, to: dest, expectedSha: f.sha256)
+                    try copyVerified(from: f.path, to: dest, expectedSha: f.sha256, destRoot: destRoot)
                     report.copied += 1
                     report.copiedBytes += f.size
                 }
@@ -137,6 +153,15 @@ public struct BackupEngine: Sendable {
             } catch {
                 report.failed.append(f.path)
             }
+        }
+
+        if allFiles, isCancelled?() != true {
+            progress?(todo.count, todo.count, "Other files")
+            report.copied += try runOtherFiles(roots: roots, destRoot: destRoot, indexed: livePaths, excludedPaths: excludedPaths,
+                                               isCancelled: isCancelled, failed: &report.failed)
+        }
+        if let versionPolicy, isCancelled?() != true {
+            report.versionsPruned = (try? BackupVersions.prune(destRoot: destRoot, policy: versionPolicy)) ?? 0
         }
 
         // Rolling check of older copies.
@@ -158,7 +183,7 @@ public struct BackupEngine: Sendable {
     }
 
     /// Copies to a temporary name, checks the fingerprint, then renames into place.
-    func copyVerified(from: String, to: String, expectedSha: String) throws {
+    func copyVerified(from: String, to: String, expectedSha: String, destRoot: String) throws {
         let fm = FileManager.default
         let tmp = to + ".organizer-partial"
         try? fm.removeItem(atPath: tmp)
@@ -168,9 +193,8 @@ public struct BackupEngine: Sendable {
             throw CocoaError(.fileWriteUnknown)
         }
         if fm.fileExists(atPath: to) {
-            // The source changed: keep the old backup version next to it rather than overwrite.
-            let old = FileMover.freePath(to)
-            try fm.moveItem(atPath: to, toPath: old)
+            // The source changed: the old copy goes to Versions rather than being overwritten.
+            try BackupVersions.keepPrevious(to, destRoot: destRoot)
         }
         try fm.moveItem(atPath: tmp, toPath: to)
     }

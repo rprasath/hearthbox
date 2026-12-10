@@ -94,6 +94,8 @@ private struct SidebarList: View, Equatable {
             } header: { Text(SidebarSection.photos.title) }
             Section(isExpanded: expanded(.documents)) {
                 row("All documents", "doc.text", .allDocuments)
+                row("Ask", "questionmark.bubble", .ask)
+                    .help("Ask a question; the answer comes from your own documents, on this Mac")
                 row("To sort", "tray.and.arrow.down", .toSort, badge: badges.toSort)
                 row("By person", "person.2", .byPerson)
                 row("Duplicates", "doc.on.doc", .documentDuplicates, badge: badges.documentDuplicates)

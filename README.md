@@ -91,9 +91,40 @@ To sort, By person, Duplicates), **Mac Cleanup** (Free up space, Downloads & Des
   **To sort**: the AI reads PDFs, Word, RTF and text files and suggests a topic folder (Tax, Medical, Work…) and
   clear names. Nothing moves until you approve. Corrections are remembered. **By person** shows each family
   profile with their documents (assigned to them, or mentioning their name or nicknames).
+- **Ask your documents** (Documents → Ask, or type a question in Search): "When does my passport expire?",
+  "How much is the health insurance premium?". Hearthbox finds the best passages in your own documents with the
+  search index (BM25, narrowed by the people, topic and years the question names) and answers on the Mac: with
+  Apple Intelligence when the Mac has it, otherwise with the date, amount or name next to the matched words plus
+  the passages, matches highlighted. Source documents are clickable chips. ID numbers stay masked; nothing is
+  sent anywhere.
+- **Important dates**: expiry, renewal, due, valid-until and warranty dates are read from documents by the words
+  next to them ("Date of expiry", "Renewal date", "Due date", "Valid upto", "2 year warranty" from the purchase
+  date); issue and birth dates are left out. **Coming up** on Today and **Upcoming** on By person list them with
+  the days left. Each can be added to Reminders (macOS asks the first time) or marked not important, and a
+  notice comes 30 and 7 days before (Settings > General > Notifications).
+- **Encrypted export** (By person → Export…): one person's documents in topic folders, with an `index.html`
+  summary, in an AES-256 encrypted disk image (made with `hdiutil`). The password is asked twice and never
+  stored; files are copied straight into the mounted encrypted image. **Share…** sends the image by AirDrop,
+  Mail or Messages.
+- **Scan paper with your iPhone** (Continuity Camera): **File > Import from iPhone or iPad > Scan Documents** or
+  **Take Photo**, or the **Scan** button on To sort and Today. The PDF lands in `~/Hearthbox Inbox` (added as a
+  Documents folder if no chosen folder holds it), is read like any document, and To sort suggests where it goes.
+  Scans you drop on the window go through the usual drop preview.
 - **Backup**: mirrors your folders to an external drive, copies only new or changed files, moves files on
   the drive when you moved them on the Mac, verifies every copy by fingerprint, and re-checks a slice of old
-  copies on each run. Never deletes on the drive.
+  copies on each run. Never deletes a current copy.
+  - **Versions**: when a file changes, the copy it replaces goes to `.Hearthbox Versions/<date time>/` on the
+    drive (same folders), instead of piling up as "name (2)". They are thinned to one a day for 7 days, one a
+    week for 8 weeks and one a month for 12 months (Settings > Backup; or keep every version). Old "(2)" copies
+    from earlier versions of Hearthbox move there once, only when they are clearly such copies.
+  - **Restore** (Backup → Restore Files…): browse the backup by folder or search it by name, look at a file's
+    earlier versions, and restore files or folders to where they were or to a folder you choose. A restore never
+    replaces a file (a taken name gets " (2)"), each copy is checked, and History can undo it (the restored
+    copies go to the Trash).
+  - **Every file** (Settings > Backup, off by default): back up all files in your folders, not only photos,
+    videos and documents. System, app, cache and hidden folders are still left out.
+  - **A second backup place**: another drive, or a folder that iCloud Drive or Google Drive keeps in sync. Each
+    place has its own status card.
 - **Renames**: files with meaningless names (GUIDs, `IMG_1234`, `Scan 12`, `document(3)`, WhatsApp names…) get a
   suggested clear name, e.g. `2024-03 HDFC Bank Statement.pdf`. Photos can optionally be renamed to their capture
   date (`2024-12-22 18.14.05.heic`, off by default).
@@ -209,7 +240,7 @@ Requires macOS 14+ and Xcode 16+ (Xcode 26 for Apple Intelligence). Build with X
 ```sh
 swift test             # core engine tests
 swift run Hearthbox    # run the app
-scripts/make-app.sh    # dist/Hearthbox.app + Hearthbox-<version>.zip + .dmg (VERSION=0.3.0 to override)
+scripts/make-app.sh    # dist/Hearthbox.app + Hearthbox-<version>.zip + .dmg (VERSION=0.4.0 to override)
 ```
 
 Releases: pushing a tag `v*` runs `.github/workflows/release.yml`, which tests, builds and attaches the zip and DMG
@@ -258,6 +289,8 @@ Unit tests never use the data folder: they work on in-memory or temporary databa
 
 - Everything runs on the Mac; the only network calls are the optional place-name lookup (off by default) and the
   once-a-day update check (GitHub, nothing about you is sent; Settings > General).
+- **Ask** answers on the Mac (Apple Intelligence runs on-device); the export password is never saved; Reminders
+  are only added when you choose Add to Reminders.
 - The Apple Photos library is only read, and only when you turn it on. Thumbnails come from what Photos keeps on
   the Mac; nothing is downloaded from iCloud.
 - Documents about tax, health or identity, and any with an ID number in them (PAN, Aadhaar, passport, account

@@ -30,7 +30,7 @@ extension FileIndex {
 
     /// Tables keyed by a file's path, kept in step when a file moves or leaves the index.
     static let pathTables = ["doc_analysis", "favourites", "media_info", "shot_scores", "stacks", "stack_keep",
-                             "photo_content", "doc_text", "search_items"]
+                             "photo_content", "doc_text", "search_items", "important_dates", "important_dates_scanned"]
 
     func movePathRows(from: String, to: String) throws {
         // The search row holds the old name: drop it so the file is indexed again under its new path.

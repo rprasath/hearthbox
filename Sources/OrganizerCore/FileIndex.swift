@@ -62,6 +62,7 @@ public final class FileIndex: @unchecked Sendable {
         try migrateToVersion5()
         try migrateToVersion6()
         try migrateToVersion7()
+        try migrateToVersion8()
         try db.execute("PRAGMA user_version=\(Self.currentSchemaVersion)")
     }
 
@@ -73,8 +74,8 @@ public final class FileIndex: @unchecked Sendable {
     /// 1: files, backups, moves. 2: background queue + AI results. 3: family, faces, Finder tags.
     /// 4: favourites, shot scores and stacks, family marks, albums, places, video lengths.
     /// 5: search. 6: crash-safe move journal (pending/done) and a label per batch (History).
-    /// 7: the Apple Photos library as a separate, read-only source.
-    public static let currentSchemaVersion = 7
+    /// 7: the Apple Photos library as a separate, read-only source. 8: important dates in documents; backup of other files; restore journal.
+    public static let currentSchemaVersion = 8
 
     func migrateToVersion7() throws {
         try db.execute("""

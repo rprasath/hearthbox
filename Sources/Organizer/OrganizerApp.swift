@@ -117,6 +117,7 @@ struct MainView: View {
             switch model.screen {
             case .library: LibraryView()
             case .allDocuments: AllDocumentsView()
+            case .ask: AskView()
             case .toSort: DocumentsView()
             case .byPerson: FamilyView()
             case .photoDuplicates: DuplicatesView(scope: .media).id(DuplicateScope.media)

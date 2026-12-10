@@ -140,6 +140,7 @@ private struct GeneralSettings: View {
                 Toggle("When a backup finishes or fails", isOn: $model.config.notifyBackup)
                 Toggle("When an automation files something", isOn: $model.config.notifyAutomation)
                 Toggle("When the last backup is over a week old and the drive isn't plugged in", isOn: $model.config.notifyBackupOverdue)
+                Toggle("30 and 7 days before a document expires, renews or is due", isOn: $model.config.notifyImportantDates)
                 HStack {
                     Text("macOS asks once, the first time Hearthbox has something to tell you.").font(.caption).foregroundStyle(.secondary)
                     Spacer()
@@ -237,6 +238,32 @@ private struct BackupSettings: View {
                     }
                 }
                 Toggle("Back up automatically when the drive is plugged in", isOn: $model.config.autoBackupWhenDriveConnected)
+                Toggle("Back up every file in my folders, not only photos, videos and documents", isOn: $model.config.backupAllFiles)
+                Text("System, app, cache and hidden folders are still left out, as when Hearthbox scans.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Second backup place") {
+                ForEach(model.config.extraBackupFolders, id: \.self) { p in
+                    HStack {
+                        Text((p as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Button("Remove") { model.removeExtraBackupFolder(p) }
+                    }
+                }
+                Button("Add…") { model.addExtraBackupFolder() }
+                Text("Another drive, or a folder that iCloud Drive or Google Drive keeps in sync. Each place has its own status; files already there are not deleted when you remove it.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Versions") {
+                Toggle("Thin out earlier versions (when off, every version is kept)", isOn: $model.config.pruneVersions)
+                Stepper("One a day for \(model.config.versionPolicy.days) days", value: $model.config.versionPolicy.days, in: 1...60)
+                    .disabled(!model.config.pruneVersions)
+                Stepper("One a week for \(model.config.versionPolicy.weeks) weeks", value: $model.config.versionPolicy.weeks, in: 0...52)
+                    .disabled(!model.config.pruneVersions)
+                Stepper("One a month for \(model.config.versionPolicy.months) months", value: $model.config.versionPolicy.months, in: 0...120)
+                    .disabled(!model.config.pruneVersions)
+                Text("When a file changes, the copy it replaces is kept on the backup drive in a hidden .Hearthbox Versions folder, never overwritten. Thinning keeps the newest version in each day, week and month above and removes the rest; the current copy is never removed.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("Checking old copies") {
                 Picker("Re-check every copy about", selection: $model.config.backupVerifyFraction) {

@@ -13,6 +13,9 @@ struct SearchView: View {
     @State private var viewing: Int?
     @State private var quickLook: URL?
     @State private var asking = false
+    /// The answer to a question, from the documents (Ask).
+    @State private var docAnswer: (question: String, answer: AskAnswer)?
+    @State private var answering = false
     @State private var applePhotos: [ApplePhotoAsset] = []
     @State private var showingApplePhotos = false
     @FocusState private var fieldFocused: Bool
@@ -28,6 +31,7 @@ struct SearchView: View {
         .navigationTitle("Search")
         .task(id: text) {
             let f = filters
+            if let d = docAnswer, d.question != text, !DocumentAsk.isQuestion(text) || text.isEmpty { docAnswer = nil }
             guard !f.isEmpty else { results = SearchResults(); applePhotos = []; return }
             searching = true
             try? await Task.sleep(nanoseconds: 220_000_000)  // wait for typing to pause
@@ -57,8 +61,12 @@ struct SearchView: View {
                     .textFieldStyle(.plain)
                     .font(.title3)
                     .focused($fieldFocused)
-                    .onSubmit { if NaturalQuery.looksLikeQuestion(text) { ask() }; fieldFocused = true }
-                if searching || asking { ProgressView().controlSize(.small) }
+                    .onSubmit {
+                        if DocumentAsk.isQuestion(text) { answerFromDocuments() }
+                        if NaturalQuery.looksLikeQuestion(text) { ask() }
+                        fieldFocused = true
+                    }
+                if searching || asking || answering { ProgressView().controlSize(.small) }
                 if !text.isEmpty {
                     Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Clear search")
@@ -67,6 +75,13 @@ struct SearchView: View {
             }
             .padding(10)
             .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 9))
+            if DocumentAsk.isQuestion(text) && !answering && docAnswer?.question != text {
+                Button { answerFromDocuments() } label: {
+                    Label("Answer from my documents", systemImage: "questionmark.bubble")
+                }
+                .buttonStyle(.link)
+                .help("Finds the answer in your documents, on this Mac. Or press Return.")
+            }
             if NaturalQuery.looksLikeQuestion(text) && !asking {
                 Button { ask() } label: {
                     Label("Ask: \u{201C}\(text)\u{201D}", systemImage: "sparkles")
@@ -182,7 +197,18 @@ struct SearchView: View {
     // MARK: Results
 
     @ViewBuilder private var content: some View {
-        if filters.isEmpty {
+        if let d = docAnswer {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    AnswerCard(question: d.question, answer: d.answer)
+                        .padding(14)
+                        .background(RoundedRectangle(cornerRadius: 10).stroke(Color.accentColor.opacity(0.35)))
+                    if !results.photos.isEmpty { photoSection }
+                    if !results.documents.isEmpty { documentSection }
+                }
+                .padding(16)
+            }
+        } else if filters.isEmpty {
             emptyState
         } else if results.isEmpty && applePhotos.isEmpty && !searching {
             ContentUnavailableView.search(text: text)
@@ -241,6 +267,16 @@ struct SearchView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func answerFromDocuments() {
+        let q = text
+        answering = true
+        Task {
+            let a = await model.ask(q)
+            docAnswer = (q, a)
+            answering = false
         }
     }
 

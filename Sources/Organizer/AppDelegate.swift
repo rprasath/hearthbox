@@ -16,6 +16,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.delegate = self
         NSApp.servicesProvider = services
         NSUpdateDynamicServices()
+        installImportFromDeviceMenu()
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.installImportFromDeviceMenu() }
+        }
     }
 
     /// Open With > Hearthbox, a drop on the Dock icon, or `open -a Hearthbox file`: "Sort these".

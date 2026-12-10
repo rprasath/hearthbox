@@ -7,7 +7,7 @@ final class ApplePhotosTests: XCTestCase {
 
     func testStoreKeepsAssetsApartFromFilesAndKeepsHashesOfUnchangedAssets() throws {
         let index = try FileIndex.inMemory()
-        XCTAssertEqual(index.schemaVersion, 7)
+        XCTAssertGreaterThanOrEqual(index.schemaVersion, 7)
         let store = ApplePhotosStore(index: index)
         let a = ApplePhotoAsset(id: "A/L0/001", created: when, latitude: 12.9, longitude: 77.6, favorite: true,
                                 pixelWidth: 4032, pixelHeight: 3024)

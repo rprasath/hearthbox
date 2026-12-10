@@ -38,7 +38,7 @@ extension AppModel {
         if ProcessInfo.processInfo.environment["HEARTHBOX_DEBUG_WATCH"] != nil { NSLog("watch events \(events.map(\.path))") }
         let roots = config.sourceRoots
         var excluded = Set(config.reviewRoots)
-        if let b = config.backupFolder?.path { excluded.insert(b) }
+        for b in config.backupPaths { excluded.insert(b) }
         excluded.insert(LibraryConfig.supportDirectory.path)
         let planner = FolderWatchPlanner(roots: roots, excluded: excluded)
         let actions = planner.actions(for: events)

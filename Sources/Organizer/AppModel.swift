@@ -43,13 +43,15 @@ struct QueueProgress: Equatable {
     var pendingPhotoContent = 0
     /// Documents whose full text is not read yet (search).
     var pendingDocumentText = 0
+    /// Documents not yet looked at for important dates (expiry, renewal, due).
+    var pendingDates = 0
     var running = false
     var phase: Phase?
     var waitingForLowPower = false
 
     var hasWork: Bool { pendingFingerprints > 0 || pendingDocuments > 0 || pendingFaces > 0 || pendingThumbnails > 0
         || pendingScores > 0 || pendingPlaces > 0 || stacksPending || pendingSearch > 0 || pendingPhotoContent > 0
-        || pendingDocumentText > 0 }
+        || pendingDocumentText > 0 || pendingDates > 0 }
 
     /// "Fingerprinting 1,203 of 48,000" / "AI reading documents 210 of 3,100".
     func label(paused: Bool) -> String? {
@@ -78,7 +80,7 @@ struct QueueProgress: Equatable {
         case nil: text = pendingFingerprints > 0 ? fp : pendingThumbnails > 0 ? thumbs : pendingDocuments > 0 ? ai
             : pendingFaces > 0 ? faces : pendingScores > 0 ? scoring : pendingPlaces > 0 ? places
             : pendingDocumentText > 0 ? docText : pendingPhotoContent > 0 ? content : pendingSearch > 0 ? search
-            : "Grouping similar shots"
+            : pendingDates > 0 ? "Finding important dates" : "Grouping similar shots"
         }
         return paused ? "Paused · " + text : text
     }
@@ -132,6 +134,8 @@ final class AppModel: ObservableObject {
     @Published var duplicateGroups: [DuplicateGroup] = []
     @Published var documentSuggestions: [DocumentSuggestion] = []
     @Published var backupStatus: BackupStatus?
+    /// Status of each extra backup place, by path.
+    @Published var extraBackupStatuses: [String: BackupStatus] = [:]
     /// Indexed files whose content is only in iCloud (never read; skipped by duplicates and backup).
     @Published var cloudOnlyCount = 0
     /// Files parked in the Review folders (Safety & Setup > Review).
@@ -151,6 +155,9 @@ final class AppModel: ObservableObject {
     var applePhotosObserver: ApplePhotosObserver?
     var inboxTimer: Timer?
     var overdueTimer: Timer?
+    /// Expiry, renewal and due dates from documents, from 30 days ago to 120 days ahead.
+    @Published var upcomingDates: [ImportantDate] = []
+    var lastDatesReload = Date.distantPast
     /// A drag that started in Hearthbox's own grid is under way (so the window doesn't offer "Sort these").
     @Published var internalDragActive = false
 
@@ -223,6 +230,7 @@ final class AppModel: ObservableObject {
         startInboxTimer()
         if config.includeApplePhotos { syncApplePhotos() }
         startOverdueBackupCheck()
+        reloadImportantDates()
     }
 
     /// Off the main thread: removes thumbnails of files that left the index, trims the cache to
@@ -440,6 +448,7 @@ final class AppModel: ObservableObject {
         q.pendingSearch = (try? SearchStore(index: index).pendingCount()) ?? q.pendingSearch
         q.pendingPhotoContent = (try? PhotoContentStore(index: index).pendingCount()) ?? q.pendingPhotoContent
         q.pendingDocumentText = (try? DocumentTextStore(index: index).pendingCount()) ?? q.pendingDocumentText
+        q.pendingDates = (try? ImportantDateStore(index: index).pendingCount()) ?? q.pendingDates
     }
 
     /// Fingerprints queued files, then lets the AI read queued documents, in small batches at
@@ -529,6 +538,11 @@ final class AppModel: ObservableObject {
                     worked = true
                     await self?.queueStep(phase: .documentText, waiting: false, reloadPhotos: false)
                 }
+                // Important dates: quick (text already read), so a big batch.
+                if !Task.isCancelled, ((try? ImportantDateStore(index: index).step(limit: 200)) ?? 0) > 0 {
+                    worked = true
+                    await self?.importantDatesChanged()
+                }
                 if !Task.isCancelled, ((try? contentScanner.step(limit: 4, isCancelled: cancelled)) ?? 0) > 0 {
                     worked = true
                     await self?.queueStep(phase: .photoContent, waiting: false, reloadPhotos: false)
@@ -585,6 +599,7 @@ final class AppModel: ObservableObject {
         queue.phase = nil
         queue.waitingForLowPower = false
         reloadFromIndex()
+        reloadImportantDates()
     }
 
     func pauseBackgroundWork() {
@@ -910,12 +925,43 @@ final class AppModel: ObservableObject {
     }
 
     func refreshBackupStatus() {
-        guard let dest = config.backupFolder?.path else { backupStatus = nil; return }
-        backupStatus = try? BackupEngine(index: index).status(roots: config.sourceRoots, destRoot: dest)
+        let engine = BackupEngine(index: index)
+        backupStatus = config.backupFolder.flatMap { try? engine.status(roots: config.sourceRoots, destRoot: $0.path) }
+        var extra: [String: BackupStatus] = [:]
+        for p in config.extraBackupFolders { extra[p] = try? engine.status(roots: config.sourceRoots, destRoot: p) }
+        extraBackupStatuses = extra
+    }
+
+    /// Backup destinations that can be written now (drive plugged in, folder there).
+    var availableBackupPaths: [String] { config.backupPaths.filter { FileManager.default.fileExists(atPath: $0) } }
+
+    func addExtraBackupFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.message = "Choose a second place for a copy: another drive, or a folder iCloud Drive or Google Drive keeps in sync"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let path = url.standardizedFileURL.path
+        guard !config.backupPaths.contains(path) else { return }
+        if config.sourceRoots.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) {
+            lastMessage = "That folder is inside a folder Hearthbox looks after. Choose a folder outside your library."
+            return
+        }
+        config.extraBackupFolders.append(path)
+        saveConfig()
+        refreshBackupStatus()
+    }
+
+    func removeExtraBackupFolder(_ path: String) {
+        config.extraBackupFolders.removeAll { $0 == path }
+        saveConfig()
+        refreshBackupStatus()
     }
 
     func runBackup() {
-        guard let dest = backupDestination else {
+        let dests = availableBackupPaths
+        guard !dests.isEmpty else {
             lastMessage = "Plug in your backup drive first."
             return
         }
@@ -925,28 +971,72 @@ final class AppModel: ObservableObject {
         let roots = config.sourceRoots
         let index = self.index
         let verify = min(1, max(0.001, config.backupVerifyFraction))
+        let allFiles = config.backupAllFiles
+        let policy = config.pruneVersions ? config.versionPolicy : nil
+        let excluded = roots.reduce(into: Set<String>()) { $0.formUnion(config.excludedPaths(whenScanning: $1)) }
+            .union([LibraryConfig.supportDirectory.path])
         Task.detached(priority: .utility) {
-            let report = try? BackupEngine(index: index).run(roots: roots, destRoot: dest, verifyFraction: verify) { done, total, _ in
-                Task { @MainActor in
-                    self.activity = "Backing up: \(done) of \(total)"
-                    self.activityProgress = Double(done) / Double(max(total, 1))
+            var total = BackupReport()
+            var anyFailed = false
+            for (n, dest) in dests.enumerated() {
+                let where_ = dests.count > 1 ? " (\(n + 1) of \(dests.count))" : ""
+                let report = try? BackupEngine(index: index).run(roots: roots, destRoot: dest, verifyFraction: verify, allFiles: allFiles,
+                                                                 excludedPaths: excluded, versionPolicy: policy) { done, count, _ in
+                    Task { @MainActor in
+                        self.activity = "Backing up\(where_): \(done) of \(count)"
+                        self.activityProgress = Double(done) / Double(max(count, 1))
+                    }
                 }
+                guard let r = report else { anyFailed = true; continue }
+                total.copied += r.copied; total.relocated += r.relocated; total.verified += r.verified
+                total.mismatched += r.mismatched; total.failed += r.failed; total.inCloud = max(total.inCloud, r.inCloud)
+                total.versionsMigrated += r.versionsMigrated; total.versionsPruned += r.versionsPruned
             }
+            let r = total, failedPlace = anyFailed
             await MainActor.run {
                 self.activity = nil
                 self.activityProgress = nil
-                if let r = report {
+                if failedPlace && r.copied + r.verified == 0 {
+                    self.lastMessage = "Backup failed."
+                    self.post(Notices.backupFailed("The backup drive could not be written to. Check that it is plugged in and has space."))
+                } else {
                     var msg = "Backup done: \(r.copied) copied, \(r.relocated) moved, \(r.verified) checked."
                     if !r.mismatched.isEmpty { msg += " \(r.mismatched.count) damaged copies will be copied again next time." }
                     if !r.failed.isEmpty { msg += " \(r.failed.count) could not be copied." }
                     if r.inCloud > 0 { msg += " \(r.inCloud) only in iCloud were skipped." }
+                    if r.versionsMigrated > 0 { msg += " \(r.versionsMigrated) older copies were moved to Versions." }
+                    if failedPlace { msg += " One backup place could not be written to." }
                     self.lastMessage = msg
-                    self.post(Notices.backupFinished(copied: r.copied, checked: r.verified, failed: r.failed.count))
-                } else {
-                    self.lastMessage = "Backup failed."
-                    self.post(Notices.backupFailed("The backup drive could not be written to. Check that it is plugged in and has space."))
+                    self.post(Notices.backupFinished(copied: r.copied, checked: r.verified, failed: r.failed.count + (failedPlace ? 1 : 0)))
                 }
                 self.refreshBackupStatus()
+            }
+        }
+    }
+
+    /// Copies files or folders back from a backup, never over an existing file; one History entry Undo can take back.
+    func restoreFromBackup(_ items: [String], destRoot: String, into folder: String?) {
+        guard activity == nil else { return }
+        let index = self.index, roots = config.sourceRoots
+        activity = "Restoring…"
+        Task.detached(priority: .userInitiated) {
+            let restorer = BackupRestorer(index: index)
+            let plan = restorer.plan(items, destRoot: destRoot, roots: roots, into: folder)
+            let label = "Restored \(plan.count) file\(plan.count == 1 ? "" : "s") from backup"
+            let report = try? restorer.restore(plan, label: label)
+            await MainActor.run {
+                self.activity = nil
+                guard let report else { self.lastMessage = "Restore failed."; return }
+                var msg = "\(label.replacingOccurrences(of: "Restored \(plan.count)", with: "Restored \(report.restored)"))."
+                if !report.failed.isEmpty { msg += " \(report.failed.count) could not be restored." }
+                if plan.contains(where: { $0.to != BackupBrowser.originalPath(of: $0.from, destRoot: destRoot, roots: roots) && folder == nil }) {
+                    msg += " Files that are still on your Mac were restored next to them with (2) in the name."
+                }
+                msg += " History can undo it."
+                self.lastMessage = msg
+                // The index picks the files up as if the folder watcher saw them.
+                self.handleWatchEvents(plan.map { WatchEvent(path: $0.to) })
+                self.history = (try? FileMover(index: index).history()) ?? self.history
             }
         }
     }
@@ -955,7 +1045,7 @@ final class AppModel: ObservableObject {
         mountObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didMountNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.config.autoBackupWhenDriveConnected, self.backupDestination != nil else { return }
+                guard let self, self.config.autoBackupWhenDriveConnected, !self.availableBackupPaths.isEmpty else { return }
                 self.scanAll()
                 // Give the scan a head start; runBackup waits if a scan is still running.
                 try? await Task.sleep(nanoseconds: 2_000_000_000)

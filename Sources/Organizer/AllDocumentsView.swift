@@ -97,10 +97,27 @@ struct PersonDocumentsList: View {
     let person: FamilyProfile
     @State private var files: [IndexedFile] = []
     @State private var quickLook: URL?
+    private var paths: Set<String> { Set(files.map(\.path)) }
+    @State private var showExport = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("\(person.name)'s documents").font(.headline).padding(12)
+            HStack {
+                Text("\(person.name)'s documents").font(.headline)
+                Spacer()
+                Button { showExport = true } label: { Label("Export…", systemImage: "lock.doc") }
+                    .disabled(files.isEmpty)
+                    .help("An encrypted disk image of \(person.name)'s documents in topic folders, to keep or share")
+            }
+            .padding(12)
+            let dates = model.upcomingDates.filter { $0.personID == person.id || paths.contains($0.path) }
+            if !dates.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Upcoming").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                    UpcomingDatesList(dates: dates, showPerson: false)
+                }
+                .padding([.horizontal, .bottom], 12)
+            }
             Divider()
             if files.isEmpty {
                 ContentUnavailableView("No documents yet", systemImage: "doc.text",
@@ -118,6 +135,7 @@ struct PersonDocumentsList: View {
             }
         }
         .quickLookPreview($quickLook, in: files.map(\.url))
+        .sheet(isPresented: $showExport) { PersonExportSheet(person: person).environmentObject(model) }
         .task(id: person) {
             let index = model.index, p = person
             files = await Task.detached(priority: .userInitiated) {

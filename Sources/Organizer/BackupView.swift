@@ -4,6 +4,7 @@ import SwiftUI
 /// Two copies of everything (mockup screen 6).
 struct BackupView: View {
     @EnvironmentObject var model: AppModel
+    @State private var showRestore = false
 
     var body: some View {
         ScrollView {
@@ -20,6 +21,26 @@ struct BackupView: View {
                              detail: (model.backupStatus?.pendingFiles ?? 0) == 0 ? "Up to date" : "Missing \(model.backupStatus?.pendingFiles ?? 0) files",
                              status: model.backupDestination == nil ? "Drive not connected" : "Copies match their fingerprints",
                              ok: model.backupDestination != nil)
+                        ForEach(Array(model.config.extraBackupFolders.enumerated()), id: \.element) { i, p in
+                            let s = model.extraBackupStatuses[p]
+                            let there = FileManager.default.fileExists(atPath: p)
+                            card(icon: p.contains("CloudStorage") || p.contains("Mobile Documents") ? "icloud" : "externaldrive",
+                                 title: "Copy \(i + 3) · \((p as NSString).lastPathComponent)",
+                                 subtitle: s?.lastBackup.map { "Last backup \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "Never backed up",
+                                 fraction: s?.fractionBackedUp ?? 0,
+                                 detail: (s?.pendingFiles ?? 0) == 0 ? "Up to date" : "Missing \(s?.pendingFiles ?? 0) files",
+                                 status: there ? "Copies match their fingerprints" : "Not available right now",
+                                 ok: there)
+                                .contextMenu { Button("Stop Backing Up Here") { model.removeExtraBackupFolder(p) } }
+                        }
+                    }
+                    HStack {
+                        Button { showRestore = true } label: { Label("Restore Files…", systemImage: "clock.arrow.circlepath") }
+                            .disabled(model.availableBackupPaths.isEmpty)
+                        if model.config.extraBackupFolders.isEmpty {
+                            Button { model.addExtraBackupFolder() } label: { Label("Add a Second Backup Place…", systemImage: "plus") }
+                                .help("Another drive, or a folder iCloud Drive or Google Drive keeps in sync")
+                        }
                     }
                     if let s = model.backupStatus {
                         VStack(alignment: .leading, spacing: 8) {
@@ -59,6 +80,7 @@ struct BackupView: View {
             }
         }
         .onAppear { model.refreshBackupStatus() }
+        .sheet(isPresented: $showRestore) { RestoreView().environmentObject(model) }
     }
 
     private func header(_ dest: SourceFolder) -> some View {
@@ -78,7 +100,7 @@ struct BackupView: View {
             Spacer()
             Button("Back Up Now · \(ByteCountFormatter.string(fromByteCount: s?.pendingBytes ?? 0, countStyle: .file))") { model.runBackup() }
                 .buttonStyle(.borderedProminent)
-                .disabled(model.backupDestination == nil || model.activity != nil)
+                .disabled(model.availableBackupPaths.isEmpty || model.activity != nil)
         }
     }
 
@@ -114,7 +136,7 @@ struct BackupView: View {
     private var explainer: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("No need to recheck everything").font(.headline)
-            Text("Every file gets a fingerprint once. Backups copy only new or changed files, and files you moved on your Mac are moved on the drive instead of copied again. Each backup also rechecks a small slice of older copies, so every file is checked about once a month. Nothing on the drive is ever deleted.")
+            Text("Every file gets a fingerprint once. Backups copy only new or changed files, and files you moved on your Mac are moved on the drive instead of copied again. Each backup also rechecks a small slice of older copies, so every file is checked about once a month. When a file changes, the copy it replaces is kept in Versions (one a day for a week, one a week for two months, one a month for a year) and can be restored.")
                 .font(.callout).foregroundStyle(.secondary)
             HStack {
                 Text(model.config.autoBackupWhenDriveConnected ? "Backs up automatically when the drive is plugged in." : "Automatic backup is off.")

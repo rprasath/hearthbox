@@ -52,6 +52,13 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
     public var eventGapHours: Double = 8
     public var topics: [String] = Topics.defaults
     public var autoBackupWhenDriveConnected = true
+    /// Back up every file in the chosen folders, not only photos, videos and documents. Off by default.
+    public var backupAllFiles = false
+    /// Earlier copies of changed files are always kept on the drive (Versions); when on, they are thinned by `versionPolicy`.
+    public var pruneVersions = true
+    public var versionPolicy = VersionPolicy()
+    /// More backup destinations (another drive, or a folder synced by iCloud Drive or Google Drive).
+    public var extraBackupFolders: [String] = []
     public var eventNames: [String: String] = [:]
     /// Set when the user finishes the first-run screen.
     public var setupComplete = false
@@ -90,6 +97,8 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
     public var notifyBackup = true
     public var notifyAutomation = true
     public var notifyBackupOverdue = true
+    /// Notices 30 and 7 days before an important date (expiry, renewal, due) found in a document.
+    public var notifyImportantDates = true
     /// Hearthbox's menu in the menu bar.
     public var showMenuBarExtra = true
     /// Closing the window keeps Hearthbox in the menu bar, still watching folders.
@@ -114,7 +123,8 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
              documentLayout, tagDocumentsInFinder, lookUpPlaceNames, searchExcludedFolders, spotlightEnabled,
              autoTrashReview, checkForUpdates, backupVerifyFraction, spotlightIncludesSensitive,
              watchFolders, inboxFolders, inboxRules, includeApplePhotos, notifyBackup, notifyAutomation,
-             notifyBackupOverdue, showMenuBarExtra, keepRunningInMenuBar
+             notifyBackupOverdue, notifyImportantDates, showMenuBarExtra, keepRunningInMenuBar,
+             backupAllFiles, pruneVersions, versionPolicy, extraBackupFolders
     }
 
     /// Reads settings saved by any earlier version: missing keys keep their defaults.
@@ -148,6 +158,11 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
         notifyBackup = try c.decodeIfPresent(Bool.self, forKey: .notifyBackup) ?? d.notifyBackup
         notifyAutomation = try c.decodeIfPresent(Bool.self, forKey: .notifyAutomation) ?? d.notifyAutomation
         notifyBackupOverdue = try c.decodeIfPresent(Bool.self, forKey: .notifyBackupOverdue) ?? d.notifyBackupOverdue
+        notifyImportantDates = try c.decodeIfPresent(Bool.self, forKey: .notifyImportantDates) ?? d.notifyImportantDates
+        backupAllFiles = try c.decodeIfPresent(Bool.self, forKey: .backupAllFiles) ?? d.backupAllFiles
+        pruneVersions = try c.decodeIfPresent(Bool.self, forKey: .pruneVersions) ?? d.pruneVersions
+        versionPolicy = try c.decodeIfPresent(VersionPolicy.self, forKey: .versionPolicy) ?? d.versionPolicy
+        extraBackupFolders = try c.decodeIfPresent([String].self, forKey: .extraBackupFolders) ?? d.extraBackupFolders
         showMenuBarExtra = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarExtra) ?? d.showMenuBarExtra
         keepRunningInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .keepRunningInMenuBar) ?? d.keepRunningInMenuBar
     }
@@ -156,6 +171,8 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
     public var documentRoots: [String] { folders.filter { $0.role.holdsDocuments }.map(\.path) }
     public var sourceRoots: [String] { folders.filter { $0.role != .backup }.map(\.path) + (libraryPath.map { [$0] } ?? []) }
     public var backupFolder: SourceFolder? { folders.first { $0.role == .backup } }
+    /// Every backup destination: the drive, then any extra ones.
+    public var backupPaths: [String] { (backupFolder.map { [$0.path] } ?? []) + extraBackupFolders }
     public var isSetUp: Bool { setupComplete && !folders.isEmpty }
 
     /// Where organized photos go.
@@ -208,7 +225,7 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
     public func excludedPaths(whenScanning root: String) -> Set<String> {
         var out = Set<String>()
         for other in sourceRoots where other != root && other.hasPrefix(root + "/") { out.insert(other) }
-        if let b = backupFolder?.path { out.insert(b) }
+        for b in backupPaths { out.insert(b) }
         for r in reviewRoots { out.insert(r) }
         return out
     }
