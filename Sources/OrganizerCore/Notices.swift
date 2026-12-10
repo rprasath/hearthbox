@@ -1,0 +1,59 @@
+import Foundation
+
+/// What a Hearthbox notification says, and when one is due. The app posts them; the rules here are tested.
+public struct Notice: Equatable, Sendable {
+    public enum Kind: String, Sendable { case backupFinished, backupFailed, automation, backupOverdue }
+    public var kind: Kind
+    public var title: String
+    public var body: String
+    /// The screen a click opens.
+    public var target: SidebarItem
+
+    public init(kind: Kind, title: String, body: String, target: SidebarItem) {
+        self.kind = kind
+        self.title = title
+        self.body = body
+        self.target = target
+    }
+}
+
+public enum Notices {
+    /// A backup older than this, with the drive not plugged in, earns a reminder.
+    public static let overdueDays = 7.0
+    /// At most one reminder a day.
+    public static let overdueRepeatHours = 24.0
+
+    public static func backupFinished(copied: Int, checked: Int, failed: Int) -> Notice {
+        if failed > 0 {
+            return Notice(kind: .backupFailed, title: "Backup finished with problems",
+                          body: "\(failed.formatted()) file\(failed == 1 ? "" : "s") could not be copied. \(copied.formatted()) copied.",
+                          target: .backup)
+        }
+        let what = copied == 0 ? "Everything was already backed up" : "\(copied.formatted()) file\(copied == 1 ? "" : "s") copied"
+        return Notice(kind: .backupFinished, title: "Backup finished", body: "\(what); \(checked.formatted()) checked.", target: .backup)
+    }
+
+    public static func backupFailed(_ reason: String) -> Notice {
+        Notice(kind: .backupFailed, title: "Backup failed", body: reason, target: .backup)
+    }
+
+    public static func automation(label: String, count: Int) -> Notice {
+        let text = label.hasPrefix("Automation: ") ? String(label.dropFirst("Automation: ".count)) : label
+        return Notice(kind: .automation, title: "Hearthbox filed \(count.formatted()) file\(count == 1 ? "" : "s")",
+                      body: text + ". History can undo it.", target: .history)
+    }
+
+    /// The reminder, or nil when it is not due: a backup is set up, the last one is over 7 days
+    /// old (or never ran), the drive is not plugged in, and no reminder went out in the last day.
+    public static func backupOverdue(configured: Bool, lastBackup: Date?, driveConnected: Bool, lastReminder: Date?,
+                                     now: Date = Date()) -> Notice? {
+        guard configured, !driveConnected else { return nil }
+        if let last = lastBackup, now.timeIntervalSince(last) < overdueDays * 86_400 { return nil }
+        if let r = lastReminder, now.timeIntervalSince(r) < overdueRepeatHours * 3600 { return nil }
+        let days = lastBackup.map { Int(now.timeIntervalSince($0) / 86_400) }
+        return Notice(kind: .backupOverdue, title: "Time to back up",
+                      body: (days.map { "Your last backup was \($0) days ago." } ?? "Nothing is backed up yet.")
+                        + " Plug in your backup drive and Hearthbox does the rest.",
+                      target: .backup)
+    }
+}

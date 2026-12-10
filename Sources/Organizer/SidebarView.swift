@@ -36,6 +36,7 @@ struct SidebarBadges: Equatable {
     var documentDuplicates = 0
     var similar = 0
     var toSort = 0
+    var automations = 0
 
     @MainActor init(_ model: AppModel) {
         for g in model.duplicateGroups {
@@ -43,6 +44,7 @@ struct SidebarBadges: Equatable {
         }
         similar = model.stacks.count
         toSort = model.documentSuggestions.count
+        automations = model.inboxSuggestions.count
     }
 }
 
@@ -103,6 +105,8 @@ private struct SidebarList: View, Equatable {
             } header: { Text(SidebarSection.macCleanup.title) }
             Section(isExpanded: expanded(.safety)) {
                 row("Backup", "externaldrive.badge.checkmark", .backup)
+                row("Automations", "wand.and.stars", .automations, badge: badges.automations)
+                    .help("Rules that file new downloads and documents for you")
                 row("Review", "tray.2", .review)
                     .help("Files parked by Hearthbox instead of being deleted: restore them or move them to the Trash")
                 row("History", "clock.arrow.circlepath", .history)

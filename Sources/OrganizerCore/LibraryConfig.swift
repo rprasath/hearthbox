@@ -78,14 +78,43 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
     public var backupVerifyFraction: Double = 1.0 / 30
     /// Put tax, medical and ID documents (and any with an ID number) in Spotlight too. Off by default.
     public var spotlightIncludesSensitive = false
+    /// Watch the chosen folders while the app runs, so changes reach the library without ⌘R.
+    public var watchFolders = true
+    /// Folders whose new files the Automations rules look at (Downloads and Desktop to begin with).
+    public var inboxFolders: [String] = LibraryConfig.defaultInboxFolders
+    /// Automations rules, in order: the first that matches a file wins.
+    public var inboxRules: [InboxRule] = InboxRule.defaults
+    /// Show the Apple Photos library (read-only) next to your folders. Off until the user turns it on.
+    public var includeApplePhotos = false
+    /// Notifications, each can be turned off.
+    public var notifyBackup = true
+    public var notifyAutomation = true
+    public var notifyBackupOverdue = true
+    /// Hearthbox's menu in the menu bar.
+    public var showMenuBarExtra = true
+    /// Closing the window keeps Hearthbox in the menu bar, still watching folders.
+    public var keepRunningInMenuBar = false
 
     public init() {}
+
+    /// ~/Downloads and ~/Desktop.
+    public static var defaultInboxFolders: [String] {
+        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+        return ["Downloads", "Desktop"].map { (home as NSString).appendingPathComponent($0) }
+    }
+
+    /// ~/Hearthbox Inbox, which the user can create from Automations.
+    public static var hearthboxInbox: String {
+        (FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path as NSString).appendingPathComponent("Hearthbox Inbox")
+    }
 
     private enum CodingKeys: String, CodingKey {
         case folders, organizeMode, libraryPath, photoLayout, eventGapHours, topics,
              autoBackupWhenDriveConnected, eventNames, setupComplete, backgroundPaused, renamePhotosByDate,
              documentLayout, tagDocumentsInFinder, lookUpPlaceNames, searchExcludedFolders, spotlightEnabled,
-             autoTrashReview, checkForUpdates, backupVerifyFraction, spotlightIncludesSensitive
+             autoTrashReview, checkForUpdates, backupVerifyFraction, spotlightIncludesSensitive,
+             watchFolders, inboxFolders, inboxRules, includeApplePhotos, notifyBackup, notifyAutomation,
+             notifyBackupOverdue, showMenuBarExtra, keepRunningInMenuBar
     }
 
     /// Reads settings saved by any earlier version: missing keys keep their defaults.
@@ -112,6 +141,15 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
         checkForUpdates = try c.decodeIfPresent(Bool.self, forKey: .checkForUpdates) ?? d.checkForUpdates
         backupVerifyFraction = try c.decodeIfPresent(Double.self, forKey: .backupVerifyFraction) ?? d.backupVerifyFraction
         spotlightIncludesSensitive = try c.decodeIfPresent(Bool.self, forKey: .spotlightIncludesSensitive) ?? d.spotlightIncludesSensitive
+        watchFolders = try c.decodeIfPresent(Bool.self, forKey: .watchFolders) ?? d.watchFolders
+        inboxFolders = try c.decodeIfPresent([String].self, forKey: .inboxFolders) ?? d.inboxFolders
+        inboxRules = try c.decodeIfPresent([InboxRule].self, forKey: .inboxRules) ?? d.inboxRules
+        includeApplePhotos = try c.decodeIfPresent(Bool.self, forKey: .includeApplePhotos) ?? d.includeApplePhotos
+        notifyBackup = try c.decodeIfPresent(Bool.self, forKey: .notifyBackup) ?? d.notifyBackup
+        notifyAutomation = try c.decodeIfPresent(Bool.self, forKey: .notifyAutomation) ?? d.notifyAutomation
+        notifyBackupOverdue = try c.decodeIfPresent(Bool.self, forKey: .notifyBackupOverdue) ?? d.notifyBackupOverdue
+        showMenuBarExtra = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarExtra) ?? d.showMenuBarExtra
+        keepRunningInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .keepRunningInMenuBar) ?? d.keepRunningInMenuBar
     }
 
     public var photoRoots: [String] { folders.filter { $0.role.holdsPhotos }.map(\.path) }

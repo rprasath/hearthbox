@@ -13,6 +13,8 @@ struct SearchView: View {
     @State private var viewing: Int?
     @State private var quickLook: URL?
     @State private var asking = false
+    @State private var applePhotos: [ApplePhotoAsset] = []
+    @State private var showingApplePhotos = false
     @FocusState private var fieldFocused: Bool
 
     private var filters: SearchFilters { SearchQuery.parse(text) }
@@ -26,12 +28,12 @@ struct SearchView: View {
         .navigationTitle("Search")
         .task(id: text) {
             let f = filters
-            guard !f.isEmpty else { results = SearchResults(); return }
+            guard !f.isEmpty else { results = SearchResults(); applePhotos = []; return }
             searching = true
             try? await Task.sleep(nanoseconds: 220_000_000)  // wait for typing to pause
             if Task.isCancelled { return }
             let r = await model.runSearch(f)
-            if !Task.isCancelled { results = r; searching = false }
+            if !Task.isCancelled { results = r; applePhotos = model.searchApplePhotos(f); searching = false }
         }
         .onAppear { fieldFocused = true }
         .onChange(of: model.searchFocusRequest) { _, _ in fieldFocused = true }
@@ -182,13 +184,14 @@ struct SearchView: View {
     @ViewBuilder private var content: some View {
         if filters.isEmpty {
             emptyState
-        } else if results.isEmpty && !searching {
+        } else if results.isEmpty && applePhotos.isEmpty && !searching {
             ContentUnavailableView.search(text: text)
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if !results.photos.isEmpty { photoSection }
                     if !results.documents.isEmpty { documentSection }
+                    if !applePhotos.isEmpty { applePhotosSection }
                 }
                 .padding(16)
             }
@@ -232,6 +235,7 @@ struct SearchView: View {
                     }
                     .buttonStyle(.plain)
                     .help(r.file.name)
+                    .onDrag { NSItemProvider(object: r.file.url as NSURL) }
                     .contextMenu {
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([r.file.url]) }
                     }
@@ -240,12 +244,32 @@ struct SearchView: View {
         }
     }
 
+    private var applePhotosSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                sectionTitle("In Apple Photos", applePhotos.count)
+                Spacer()
+                if applePhotos.count > 24 { Button("Show All") { showingApplePhotos = true }.buttonStyle(.borderless) }
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 130, maximum: 200), spacing: 6)], spacing: 6) {
+                ForEach(applePhotos.prefix(24)) { a in
+                    ApplePhotoThumbnail(asset: a, size: 130)
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .onTapGesture(count: 2) { ApplePhotosLibrary.openInPhotos(a.id) }
+                        .contextMenu { Button("Open in Photos") { ApplePhotosLibrary.openInPhotos(a.id) } }
+                }
+            }
+        }
+        .sheet(isPresented: $showingApplePhotos) { ApplePhotosSheet(title: "Search: \(text)", assets: applePhotos) }
+    }
+
     private var documentSection: some View {
         VStack(alignment: .leading, spacing: 4) {
             sectionTitle("Documents", results.documents.count)
             ForEach(results.documents.prefix(300)) { r in
                 Button { quickLook = r.file.url } label: { DocumentResultRow(result: r) }
                     .buttonStyle(.plain)
+                    .onDrag { NSItemProvider(object: r.file.url as NSURL) }
                     .contextMenu {
                         Button("Quick Look") { quickLook = r.file.url }
                         Button("Open") { NSWorkspace.shared.open(r.file.url) }

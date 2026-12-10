@@ -85,16 +85,78 @@ public struct Scanner: Sendable {
         let rootPath = root.standardizedFileURL.path
         let scanStart = Date()
         var result = ScanResult()
+        guard walk(root, rootPath: rootPath, scanStart: scanStart, result: &result, progress: progress,
+                   isCancelled: isCancelled) else { return result }
+        result.removed = try index.removeUnseen(root: rootPath, before: scanStart)
+        return result
+    }
+
+    /// Brings the index up to date for paths a folder watcher reported, without walking the whole
+    /// root: a file is looked at again (or dropped when it is gone), a folder is walked and files
+    /// that left it are dropped. Paths inside skipped folders (hidden, Review, backup, apps) are ignored.
+    public func update(paths: [String], root: URL) throws -> ScanResult {
+        let rootPath = root.standardizedFileURL.path
+        let scanStart = Date()
+        var result = ScanResult()
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .fileSizeKey, .contentModificationDateKey,
+                                         .isPackageKey, .isHiddenKey]
+        for raw in paths {
+            let path = (raw as NSString).standardizingPath
+            guard path == rootPath || path.hasPrefix(rootPath + "/"), !isInsideSkippedFolder(path, rootPath: rootPath) else { continue }
+            let url = URL(fileURLWithPath: path)
+            guard var values = try? url.resourceValues(forKeys: keys) else {
+                // Gone (deleted, or moved away): forget it and anything that was inside it.
+                result.removed += try index.removeTree(path)
+                continue
+            }
+            if values.isDirectory == true, !DocumentPackages.isDocument(url) {
+                if path != rootPath, shouldSkipFolder(path: path, name: url.lastPathComponent, isPackage: values.isPackage == true,
+                                                      isHidden: values.isHidden == true, root: rootPath) { continue }
+                guard walk(url, rootPath: rootPath, scanStart: scanStart, result: &result, progress: nil, isCancelled: nil) else { continue }
+                result.removed += try index.removeUnseen(root: rootPath, under: path, before: scanStart)
+                continue
+            }
+            var packageStats: (size: Int64, modified: Date)?
+            if values.isDirectory == true {
+                packageStats = DocumentPackages.stats(url)
+                values.contentModificationDate = packageStats?.modified ?? values.contentModificationDate
+            }
+            guard values.isRegularFile == true || packageStats != nil, values.isHidden != true,
+                  !url.lastPathComponent.hasPrefix(".") else { continue }
+            record(url, values: values, packageStats: packageStats, rootPath: rootPath, scanStart: scanStart, result: &result)
+        }
+        return result
+    }
+
+    /// True when a folder between `rootPath` and `path` is one the scanner never enters, so a
+    /// watcher event from there is ignored. An app or other package on the way counts too.
+    public func isInsideSkippedFolder(_ path: String, rootPath: String) -> Bool {
+        guard path.hasPrefix(rootPath + "/") else { return false }
+        var folder = rootPath
+        let parts = path.dropFirst(rootPath.count + 1).split(separator: "/").dropLast()
+        for part in parts {
+            folder += "/" + part
+            let name = String(part)
+            if DocumentPackages.extensions.contains((name as NSString).pathExtension.lowercased()) { return false }
+            let isPackage = FolderWatchPlanner.packageExtensions.contains((name as NSString).pathExtension.lowercased())
+            if shouldSkipFolder(path: folder, name: name, isPackage: isPackage, isHidden: false, root: rootPath) { return true }
+        }
+        return false
+    }
+
+    /// Walks `start` (the root or a folder in it) and records each file. False when cancelled.
+    private func walk(_ start: URL, rootPath: String, scanStart: Date, result: inout ScanResult,
+                      progress: (@Sendable (ScanProgress) -> Void)?, isCancelled: (@Sendable () -> Bool)?) -> Bool {
         let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .fileSizeKey,
                                       .contentModificationDateKey, .isPackageKey, .isHiddenKey]
         guard let walker = FileManager.default.enumerator(
-            at: root, includingPropertiesForKeys: keys,
+            at: start, includingPropertiesForKeys: keys,
             options: [.skipsHiddenFiles, .skipsPackageDescendants],
-            errorHandler: { _, _ in true }) else { return result }
+            errorHandler: { _, _ in true }) else { return true }
 
         var seen = 0
         for case let url as URL in walker {
-            if isCancelled?() == true { return result }
+            if isCancelled?() == true { return false }
             guard var values = try? url.resourceValues(forKeys: Set(keys)) else { continue }
             // A Pages, Keynote or Numbers document saved as a package (a folder Finder shows as one
             // file) is one document, not a folder to skip.
@@ -112,67 +174,74 @@ public struct Scanner: Sendable {
                 continue
             }
             guard values.isRegularFile == true || packageStats != nil, values.isHidden != true else { continue }
-            let kind = FileKind(fileExtension: url.pathExtension)
-            guard kinds.contains(kind) else { continue }
-            let size = packageStats?.size ?? Int64(values.fileSize ?? 0)
-            if kind == .photo && size < minPhotoBytes { continue }
-
-            seen += 1
-            if seen % 200 == 0 { progress?(ScanProgress(root: rootPath, filesSeen: seen, currentFile: url.lastPathComponent)) }
-
-            let path = url.standardizedFileURL.path
-            let modified = values.contentModificationDate ?? .distantPast
-            // One lstat: is the content on this Mac, or only in iCloud? Never open a cloud-only file.
-            let cloud = CloudFiles.isEvicted(path: path)
-            if cloud { result.inCloud += 1 }
-            do {
-                let existing = try index.file(at: path)
-                if let existing, existing.size == size, abs(existing.modified.timeIntervalSince(modified)) < 1 {
-                    if existing.inCloud == cloud {
-                        try index.markSeen(path: path, at: scanStart)
-                        result.unchanged += 1
-                        continue
-                    }
-                    if cloud {
-                        // Same file, its content just left the Mac: keep its fingerprint and metadata.
-                        try index.setCloud(true, path: path)
-                        try index.markSeen(path: path, at: scanStart)
-                        result.unchanged += 1
-                        continue
-                    }
-                    // Downloaded again: read it like a new file below.
-                }
-                // New or changed: (re)enters the background queue with no fingerprint.
-                var file = IndexedFile(path: path, root: rootPath, size: size, modified: modified, sha256: "", kind: kind,
-                                       inCloud: cloud)
-                if cloud, let existing, existing.size == size {
-                    // Keep what was read while the file was on the Mac.
-                    file.captured = existing.captured
-                    file.pixelWidth = existing.pixelWidth
-                    file.pixelHeight = existing.pixelHeight
-                    file.latitude = existing.latitude
-                    file.longitude = existing.longitude
-                    file.cameraModel = existing.cameraModel
-                }
-                if kind == .photo && !cloud {
-                    let m = PhotoMetadata.read(from: url)
-                    file.captured = m.captured
-                    file.pixelWidth = m.pixelWidth
-                    file.pixelHeight = m.pixelHeight
-                    file.latitude = m.latitude
-                    file.longitude = m.longitude
-                    file.cameraModel = m.cameraModel
-                }
-                try index.upsert(file, seen: scanStart)
-                if existing != nil { try index.markAnalysisStale(path: path) }
-                if existing == nil { result.added += 1 } else { result.changed += 1 }
-            } catch {
-                result.failed += 1
+            if record(url, values: values, packageStats: packageStats, rootPath: rootPath, scanStart: scanStart, result: &result) {
+                seen += 1
+                if seen % 200 == 0 { progress?(ScanProgress(root: rootPath, filesSeen: seen, currentFile: url.lastPathComponent)) }
             }
         }
-        result.removed = try index.removeUnseen(root: rootPath, before: scanStart)
         progress?(ScanProgress(root: rootPath, filesSeen: seen, currentFile: ""))
-        return result
+        return true
+    }
+
+    /// Adds, updates or marks as seen one file. False when the file is not one the index keeps.
+    @discardableResult
+    private func record(_ url: URL, values: URLResourceValues, packageStats: (size: Int64, modified: Date)?,
+                        rootPath: String, scanStart: Date, result: inout ScanResult) -> Bool {
+        let kind = FileKind(fileExtension: url.pathExtension)
+        guard kinds.contains(kind) else { return false }
+        let size = packageStats?.size ?? Int64(values.fileSize ?? 0)
+        if kind == .photo && size < minPhotoBytes { return false }
+
+        let path = url.standardizedFileURL.path
+        let modified = values.contentModificationDate ?? .distantPast
+        // One lstat: is the content on this Mac, or only in iCloud? Never open a cloud-only file.
+        let cloud = CloudFiles.isEvicted(path: path)
+        if cloud { result.inCloud += 1 }
+        do {
+            let existing = try index.file(at: path)
+            if let existing, existing.size == size, abs(existing.modified.timeIntervalSince(modified)) < 1 {
+                if existing.inCloud == cloud {
+                    try index.markSeen(path: path, at: scanStart)
+                    result.unchanged += 1
+                    return true
+                }
+                if cloud {
+                    // Same file, its content just left the Mac: keep its fingerprint and metadata.
+                    try index.setCloud(true, path: path)
+                    try index.markSeen(path: path, at: scanStart)
+                    result.unchanged += 1
+                    return true
+                }
+                // Downloaded again: read it like a new file below.
+            }
+            // New or changed: (re)enters the background queue with no fingerprint.
+            var file = IndexedFile(path: path, root: rootPath, size: size, modified: modified, sha256: "", kind: kind,
+                                   inCloud: cloud)
+            if cloud, let existing, existing.size == size {
+                // Keep what was read while the file was on the Mac.
+                file.captured = existing.captured
+                file.pixelWidth = existing.pixelWidth
+                file.pixelHeight = existing.pixelHeight
+                file.latitude = existing.latitude
+                file.longitude = existing.longitude
+                file.cameraModel = existing.cameraModel
+            }
+            if kind == .photo && !cloud {
+                let m = PhotoMetadata.read(from: url)
+                file.captured = m.captured
+                file.pixelWidth = m.pixelWidth
+                file.pixelHeight = m.pixelHeight
+                file.latitude = m.latitude
+                file.longitude = m.longitude
+                file.cameraModel = m.cameraModel
+            }
+            try index.upsert(file, seen: scanStart)
+            if existing != nil { try index.markAnalysisStale(path: path) }
+            if existing == nil { result.added += 1 } else { result.changed += 1 }
+        } catch {
+            result.failed += 1
+        }
+        return true
     }
 }
 

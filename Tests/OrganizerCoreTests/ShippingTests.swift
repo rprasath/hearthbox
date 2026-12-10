@@ -122,3 +122,31 @@ final class TodayCardTests: XCTestCase {
         XCTAssertEqual(SidebarItem.restore("library"), .library, "a saved choice is kept")
     }
 }
+
+/// Phase 3: notification texts and the overdue-backup reminder.
+final class NoticeTests: XCTestCase {
+    let now = Date(timeIntervalSince1970: 2_000_000_000)
+
+    func testBackupOverdueOnlyWhenOldDriveAwayAndNotRecentlyReminded() {
+        let old = now.addingTimeInterval(-8 * 86_400)
+        XCTAssertNotNil(Notices.backupOverdue(configured: true, lastBackup: old, driveConnected: false, lastReminder: nil, now: now))
+        XCTAssertEqual(Notices.backupOverdue(configured: true, lastBackup: old, driveConnected: false, lastReminder: nil, now: now)?.target, .backup)
+        XCTAssertNil(Notices.backupOverdue(configured: true, lastBackup: old, driveConnected: true, lastReminder: nil, now: now), "drive plugged in")
+        XCTAssertNil(Notices.backupOverdue(configured: true, lastBackup: now.addingTimeInterval(-3 * 86_400), driveConnected: false,
+                                           lastReminder: nil, now: now), "recent backup")
+        XCTAssertNil(Notices.backupOverdue(configured: false, lastBackup: nil, driveConnected: false, lastReminder: nil, now: now), "no backup set up")
+        XCTAssertNil(Notices.backupOverdue(configured: true, lastBackup: old, driveConnected: false,
+                                           lastReminder: now.addingTimeInterval(-3600), now: now), "reminded an hour ago")
+        XCTAssertNotNil(Notices.backupOverdue(configured: true, lastBackup: nil, driveConnected: false,
+                                              lastReminder: now.addingTimeInterval(-25 * 3600), now: now), "never backed up")
+    }
+
+    func testTexts() {
+        XCTAssertEqual(Notices.backupFinished(copied: 0, checked: 40, failed: 0).body, "Everything was already backed up; 40 checked.")
+        XCTAssertEqual(Notices.backupFinished(copied: 3, checked: 1, failed: 2).kind, .backupFailed)
+        let n = Notices.automation(label: "Automation: Filed 3 documents", count: 3)
+        XCTAssertEqual(n.title, "Hearthbox filed 3 files")
+        XCTAssertEqual(n.body, "Filed 3 documents. History can undo it.")
+        XCTAssertEqual(n.target, .history)
+    }
+}

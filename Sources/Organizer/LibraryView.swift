@@ -15,6 +15,8 @@ struct LibraryView: View {
     /// Section id → collapsed, for sections the user opened or closed (remembered).
     @AppStorage("collapsedSections") private var collapsedJSON = "{}"
 
+    /// Your folders, or the Apple Photos library (when it is turned on).
+    @AppStorage("librarySource") private var source = "folders"
     @State private var level: BrowseLevel = .years
     @State private var filter: MediaFilter = .everything
     @State private var person: String?
@@ -104,9 +106,22 @@ struct LibraryView: View {
         let items = filtered
         VStack(spacing: 0) {
             header
-            FilterBar(filter: $filter, person: $person, people: peopleNames)
-            Divider()
-            content(items)
+            if showingApplePhotos {
+                Divider()
+                if model.applePhotos.isEmpty {
+                    ContentUnavailableView("Nothing from Apple Photos yet", systemImage: "photo.stack",
+                                           description: Text(model.applePhotosAccess == .denied
+                                                             ? "macOS didn't give Hearthbox access to Photos. Allow it in System Settings > Privacy & Security > Photos."
+                                                             : "Hearthbox is reading your Photos library's list of items."))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ApplePhotosGrid(assets: model.applePhotos)
+                }
+            } else {
+                FilterBar(filter: $filter, person: $person, people: peopleNames)
+                Divider()
+                content(items)
+            }
         }
         .navigationTitle("Photos")
         .navigationSubtitle(subtitle)
@@ -173,7 +188,8 @@ struct LibraryView: View {
                     onSelectionChange: { selection = $0 },
                     onZoom: { columns = $0 },
                     onDelete: { model.moveToReview($0, folder: "Removed from library") },
-                    onShowInFinder: { NSWorkspace.shared.activateFileViewerSelecting([$0.url]) })
+                    onShowInFinder: { NSWorkspace.shared.activateFileViewerSelecting([$0.url]) },
+                    onDragActive: { model.internalDragActive = $0 })
                 .overlay(alignment: .trailing) {
                     ScrubberView(labels: Scrubber.shortLabels(sections)) { grid.scrollTo(section: $0) }
                 }
@@ -201,8 +217,32 @@ struct LibraryView: View {
     }
 
     /// Back crumb, the Years/Months/Days/All Photos switch and the zoom controls (mockup 8).
+    private var showingApplePhotos: Bool { model.config.includeApplePhotos && source == "applePhotos" }
+
     private var header: some View {
         HStack(spacing: 10) {
+            if model.config.includeApplePhotos {
+                Picker("Source", selection: $source) {
+                    Text("Folders").tag("folders")
+                    Label("Apple Photos", systemImage: "photo.stack").tag("applePhotos")
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                .help("Your folders, or your Apple Photos library (read-only)")
+            }
+            if showingApplePhotos {
+                Text("\(model.applePhotos.count.formatted()) items in Apple Photos · double-click opens one in Photos")
+                    .font(.callout).foregroundStyle(.secondary)
+                Spacer()
+            } else {
+                folderHeader
+            }
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 2)
+    }
+
+    @ViewBuilder private var folderHeader: some View {
+        Group {
             if let parent = level.parent {
                 Button { level = parent } label: { Image(systemName: "chevron.left") }
                     .buttonStyle(.borderless)
@@ -239,8 +279,6 @@ struct LibraryView: View {
                     .help(aspectFit ? "Showing whole photos" : "Showing square crops").accessibilityLabel("Show whole photos")
             }
         }
-        .buttonStyle(.borderless)
-        .padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 2)
     }
 
     private var subtitle: String {

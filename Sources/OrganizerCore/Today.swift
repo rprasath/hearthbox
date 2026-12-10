@@ -13,12 +13,16 @@ public struct TodayInputs: Sendable {
     public var lastBackup: Date?
     public var filesWaitingForBackup = 0
     public var cloudOnly = 0
+    /// Files Automations rules suggest filing (Suggest mode).
+    public var inboxSuggestions = 0
+    /// Folder photos also in the Apple Photos library.
+    public var alreadyInPhotos = 0
     public init() {}
 }
 
 /// One card on the Today screen: what needs doing and the screen that does it.
 public struct TodayCard: Identifiable, Equatable, Sendable {
-    public enum Kind: String, Sendable { case toSort, duplicates, similar, review, backup, iCloud }
+    public enum Kind: String, Sendable { case toSort, automations, alreadyInPhotos, duplicates, similar, review, backup, iCloud }
     public var id: Kind { kind }
     public let kind: Kind
     public let title: String
@@ -55,10 +59,20 @@ public enum TodayCards {
                                  detail: "The AI suggested a folder and a clear name for each. Approve the ones you like.",
                                  button: "Sort Documents", target: .toSort))
         }
+        if i.inboxSuggestions > 0 {
+            out.append(TodayCard(kind: .automations, title: plural(i.inboxSuggestions, "new file to file", "new files to file"),
+                                 detail: "Your Automations rules matched files in Downloads, Desktop or your inbox. Approve them in one go.",
+                                 button: "Review Suggestions", target: .automations))
+        }
         if i.duplicateGroups > 0 {
             out.append(TodayCard(kind: .duplicates, title: "\(size(i.duplicateBytes)) in duplicates",
                                  detail: "\(plural(i.duplicateGroups, "file has", "files have")) extra copies. Extras go to Review, never deleted.",
                                  button: "Review Duplicates", target: .photoDuplicates))
+        }
+        if i.alreadyInPhotos > 0 {
+            out.append(TodayCard(kind: .alreadyInPhotos, title: plural(i.alreadyInPhotos, "folder photo is already in Photos", "folder photos are already in Photos"),
+                                 detail: "Same date, size and picture as an item in your Apple Photos library. The folder copies can go to Review.",
+                                 button: "Review Copies", target: .photoDuplicates))
         }
         if i.similarStacks > 0 {
             out.append(TodayCard(kind: .similar, title: plural(i.similarStacks, "set of similar shots", "sets of similar shots"),

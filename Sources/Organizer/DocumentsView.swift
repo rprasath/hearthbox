@@ -30,6 +30,18 @@ struct DocumentsView: View {
             topicList.frame(width: 210)
             Divider()
             VStack(spacing: 0) {
+                if !model.inboxSuggestions.isEmpty {
+                    HStack {
+                        Image(systemName: "wand.and.stars").foregroundStyle(.blue)
+                        Text("Automations suggest filing \(model.inboxSuggestions.count) new file\(model.inboxSuggestions.count == 1 ? "" : "s") from your inbox folders.")
+                            .font(.callout)
+                        Spacer()
+                        Button("Review") { model.screen = .automations }
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(Color.blue.opacity(0.08))
+                    Divider()
+                }
                 if model.documentSuggestions.isEmpty {
                     ContentUnavailableView {
                         Label("\(model.documents.count) documents", systemImage: "doc.text.magnifyingglass")

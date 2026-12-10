@@ -6,6 +6,7 @@ import SwiftUI
 @main
 struct OrganizerApp: App {
     @StateObject private var model = AppModel()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     init() {
         Self.carryOverViewSettings()
@@ -28,9 +29,13 @@ struct OrganizerApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Hearthbox") {
+        WindowGroup("Hearthbox", id: "main") {
             RootView()
                 .environmentObject(model)
+                .onAppear {
+                    appDelegate.model = model
+                    NSApp.setActivationPolicy(.regular)
+                }
                 .frame(minWidth: 1000, minHeight: 640)
                 .onContinueUserActivity(CSSearchableItemActionType) { activity in
                     if let path = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String {
@@ -41,6 +46,14 @@ struct OrganizerApp: App {
         Settings {
             SettingsView().environmentObject(model)
         }
+        // Writes only real changes: SwiftUI sets this binding on every scene update, and writing the
+        // same value would publish the config again and update the scenes again, without end.
+        MenuBarExtra("Hearthbox", systemImage: "shippingbox", isInserted: Binding(
+            get: { model.config.showMenuBarExtra },
+            set: { if model.config.showMenuBarExtra != $0 { model.config.showMenuBarExtra = $0 } })) {
+            MenuBarView().environmentObject(model)
+        }
+        .menuBarExtraStyle(.window)
         .commands {
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") { model.checkForUpdates(userAsked: true) }
@@ -68,6 +81,7 @@ struct OrganizerApp: App {
 
 struct RootView: View {
     @EnvironmentObject var model: AppModel
+    @State private var dropTargeted = false
 
     var body: some View {
         Group {
@@ -78,7 +92,17 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .bottom) { StatusBanner() }
-        .onChange(of: model.config) { _, _ in model.saveConfig() }
+        .overlay { if dropTargeted { DropHint() } }
+        .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
+            // Drags that start in Hearthbox (photos to an album, files out to Finder) are not "Sort these".
+            guard model.config.isSetUp, !model.internalDragActive else { return false }
+            Task { model.sortThese(await FileDrops.urls(from: providers)) }
+            return true
+        }
+        .onChange(of: model.config) { _, _ in
+            model.saveConfig()
+            model.startWatching()  // new folders, or watching turned on or off
+        }
     }
 }
 
@@ -109,6 +133,7 @@ struct MainView: View {
             case .history: HistoryView()
             case .today: TodayView()
             case .review: ReviewView()
+            case .automations: AutomationsView()
             }
         }
         .sheet(item: $model.pendingPlan) { plan in PlanPreviewSheet(plan: plan).environmentObject(model) }
@@ -157,6 +182,26 @@ struct StatusBanner: View {
                 try? await Task.sleep(nanoseconds: 12_000_000_000)
                 if model.lastMessage == msg { model.lastMessage = nil }
             }
+        }
+    }
+}
+
+/// Shown while files from Finder are dragged over the window.
+struct DropHint: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        if !model.internalDragActive {
+            VStack(spacing: 8) {
+                Image(systemName: "tray.and.arrow.down.fill").font(.system(size: 44))
+                Text("Sort these into your library").font(.title2.bold())
+                Text("You'll see the plan before anything moves.").foregroundStyle(.secondary)
+            }
+            .padding(30)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.accentColor.opacity(0.12))
+            .allowsHitTesting(false)
         }
     }
 }

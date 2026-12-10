@@ -28,11 +28,34 @@ replace the app in Applications; your library and settings are kept.
 The sidebar: **Today** and **Search** (⌘F) at the top, then collapsible sections (remembered, like the selected row):
 **Photos** (Library, People on macOS 27+, Memories, Places, Similar shots, Duplicates), **Documents** (All documents,
 To sort, By person, Duplicates), **Mac Cleanup** (Free up space, Downloads & Desktop, Disk space) and **Safety & Setup**
-(Backup, Review, History, Your folders). Background work and its Pause/Resume stay at the bottom. **Settings** (⌘,)
-holds every option: General, AI & Search, Backup, Privacy and Review.
+(Backup, Automations, Review, History, Your folders). Background work and its Pause/Resume stay at the bottom.
+**Settings** (⌘,) holds every option: General, Automations, AI & Search, Backup, Privacy and Review.
 
 - **Today**: the first screen. One card for each thing worth doing (documents to sort, space in duplicates, similar
   shots, what is parked in Review, how old the last backup is, files only in iCloud), each with one button.
+- **Folder watching**: while Hearthbox runs it watches your folders (FSEvents), so new, changed, renamed and
+  deleted files reach the library within seconds, without Scan Folders Now (⌘R). Pausing background work pauses
+  watching; resuming catches up on what changed meanwhile.
+- **Automations** (Safety & Setup): rules for new files in your inbox folders (Downloads and Desktop to begin
+  with, plus an optional `~/Hearthbox Inbox`). Built in: documents the AI is sure about go to their topic folder
+  with the clear name; screenshots older than 14 days and installers older than 30 days go to Review. Your own
+  rules match the name, extension, text inside and age. Every rule starts in **Suggest** mode (the matches wait
+  on the Automations screen, on Today and in To sort); **Automatic** is turned on per rule, after a confirmation.
+  Automatic changes are one History entry each ("Automation: Filed 3 documents") that Undo puts back. Files changed
+  in the last minute and partial downloads (`.crdownload`, `.part`, `.download`) are never touched.
+- **Apple Photos library** (optional, read-only): turn it on in setup or Settings > General and macOS asks once.
+  Library gets a Folders / Apple Photos switch, Places shows Photos pins and Search an "In Apple Photos" section,
+  each with a Photos badge and Open in Photos. Folder photos already in Photos (same date, size and picture) are
+  offered for Review. Hearthbox never changes the Photos library and never downloads originals from iCloud.
+- **Menu bar**: what background work is doing (Pause/Resume), the last backup with Back Up Now, what needs you,
+  and Open Hearthbox. Optionally it keeps running there when the window is closed, so watching carries on.
+- **Notifications** (macOS asks the first time): backup finished or failed, an automation filed files, and a
+  reminder when the last backup is over a week old and the drive isn't plugged in. Each can be turned off.
+- **Drag and drop**: drag photos out of the grid (every selected one), search results and document lists to Finder,
+  Mail or Messages. Drop files or folders on the window or the Dock icon to **sort them into the library** (after the
+  plan preview). Drop photos on one of your albums in Memories to add them.
+- **Finder**: select files or folders, then **Services > Sort with Hearthbox**, or **Open With > Hearthbox**: both
+  open the plan preview for sorting them in.
 - **Setup** in two steps: choose folders (macOS's privacy prompts are explained before they appear, and a folder
   macOS refused shows how to allow it), then see what the quick scan found and choose how to organize.
 
@@ -235,6 +258,8 @@ Unit tests never use the data folder: they work on in-memory or temporary databa
 
 - Everything runs on the Mac; the only network calls are the optional place-name lookup (off by default) and the
   once-a-day update check (GitHub, nothing about you is sent; Settings > General).
+- The Apple Photos library is only read, and only when you turn it on. Thumbnails come from what Photos keeps on
+  the Mac; nothing is downloaded from iCloud.
 - Documents about tax, health or identity, and any with an ID number in them (PAN, Aadhaar, passport, account
   numbers), are kept **out of Spotlight** by default, where their text would show to anyone at the Mac. They stay
   searchable inside Hearthbox. Settings > Privacy can include them.

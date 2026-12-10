@@ -9,6 +9,22 @@ struct PlacesView: View {
     @State private var camera: MapCameraPosition = .automatic
     @State private var span: Double = 60
     @State private var showing: ShownPhotos?
+    @State private var showingApple: ShownApplePhotos?
+
+    struct ShownApplePhotos: Identifiable {
+        let id = UUID()
+        let title: String
+        let assets: [ApplePhotoAsset]
+    }
+
+    /// Apple Photos items with a location, as stand-in files so they cluster the same way.
+    private var appleLocated: [IndexedFile] {
+        guard model.config.includeApplePhotos else { return [] }
+        return model.applePhotos.filter(\.hasLocation).map {
+            IndexedFile(path: $0.pseudoPath, root: "", size: 0, modified: $0.bestDate, sha256: "", kind: .photo,
+                        latitude: $0.latitude, longitude: $0.longitude)
+        }
+    }
 
     struct ShownPhotos: Identifiable {
         let id = UUID()
@@ -22,6 +38,7 @@ struct PlacesView: View {
         let located = located
         let clusters = PlaceClusters.cluster(located, cellDegrees: PlaceClusters.cellSize(forSpan: span))
         let places = PlaceStore.list(located, names: model.placeNames)
+        let appleClusters = PlaceClusters.cluster(appleLocated, cellDegrees: PlaceClusters.cellSize(forSpan: span))
         HSplitView {
             Map(position: $camera) {
                 ForEach(clusters) { c in
@@ -35,6 +52,20 @@ struct PlacesView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("\(c.count) photos here")
+                    }
+                }
+                ForEach(appleClusters) { c in
+                    Annotation("", coordinate: CLLocationCoordinate2D(latitude: c.latitude, longitude: c.longitude)) {
+                        Button { showApple(c) } label: {
+                            Label(c.count.formatted(), systemImage: "photo.stack.fill")
+                                .font(.caption.bold()).foregroundStyle(.white)
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(Capsule().fill(Color.pink))
+                                .overlay(Capsule().stroke(.white, lineWidth: 1.5))
+                        }
+                        .buttonStyle(.plain)
+                        .help("In your Apple Photos library")
+                        .accessibilityLabel("\(c.count) Apple Photos items here")
                     }
                 }
             }
@@ -74,6 +105,7 @@ struct PlacesView: View {
         }
         .navigationTitle("Places")
         .navigationSubtitle("\(located.count.formatted()) photos have a location")
+        .sheet(item: $showingApple) { s in ApplePhotosSheet(title: s.title, assets: s.assets) }
         .sheet(item: $showing) { s in
             ViewerView(photos: s.photos.sorted { $0.bestDate < $1.bestDate }, index: 0, title: s.title)
                 .environmentObject(model).frame(minWidth: 860, minHeight: 560)
@@ -84,6 +116,13 @@ struct PlacesView: View {
         if !model.config.lookUpPlaceNames { return "Turn on place names in Settings > Privacy to list places by name." }
         if model.queue.pendingPlaces > 0 { return "Looking up places (\(model.queue.pendingPlaces) left)…" }
         return "No places yet."
+    }
+
+    private func showApple(_ c: PlaceCluster) {
+        let ids = Set(c.paths.map { String($0.dropFirst(ApplePhotoAsset.pathPrefix.count)) })
+        let assets = model.applePhotos.filter { ids.contains($0.id) }.sorted { $0.bestDate > $1.bestDate }
+        let title = assets.lazy.compactMap { model.placeName($0) }.first ?? "\(assets.count) items"
+        showingApple = ShownApplePhotos(title: title, assets: assets)
     }
 
     private func show(_ c: PlaceCluster, in located: [IndexedFile]) {

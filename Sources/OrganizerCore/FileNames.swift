@@ -70,6 +70,12 @@ public enum FileNames {
         return originalExt.isEmpty ? stem : "\(stem).\(originalExt)"
     }
 
+    /// A safe folder name ("Bills / Utilities" → "Bills - Utilities"), or "" when nothing is left.
+    public static func sanitizeFolder(_ name: String) -> String {
+        let s = sanitize(name)
+        return s == "Untitled" && !name.localizedCaseInsensitiveContains("untitled") ? "" : s
+    }
+
     /// Keyword fallback for documents: "<yyyy-MM-dd> <Topic> <first meaningful words>".
     public static func documentName(date: Date, topic: String?, text: String, originalName: String,
                                     calendar: Calendar = .current) -> String {

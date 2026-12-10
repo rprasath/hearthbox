@@ -55,6 +55,8 @@ struct PhotoGridView: NSViewRepresentable {
     var onZoom: (_ columns: Int) -> Void = { _ in }
     var onDelete: ([IndexedFile]) -> Void = { _ in }
     var onShowInFinder: (IndexedFile) -> Void
+    /// A drag of photos out of the grid started (true) or ended (false).
+    var onDragActive: (Bool) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -77,6 +79,9 @@ struct PhotoGridView: NSViewRepresentable {
         cv.delegate = c
         cv.prefetchDataSource = c
         cv.grid = c
+        // Photos drag out as files: to Finder, Mail, Messages, or onto an album in Memories.
+        cv.setDraggingSourceOperationMask(.copy, forLocal: false)
+        cv.setDraggingSourceOperationMask([.copy, .generic], forLocal: true)
         cv.setAccessibilityLabel("Photos")
         cv.addGestureRecognizer(NSMagnificationGestureRecognizer(target: c, action: #selector(Coordinator.magnify(_:))))
         c.collectionView = cv
@@ -224,6 +229,27 @@ struct PhotoGridView: NSViewRepresentable {
         func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) { selectionChanged() }
 
         func open(_ ip: IndexPath) { parent.onOpen(ip.section, ip.item) }
+
+        // MARK: Dragging out (every selected photo goes, as file URLs)
+
+        func collectionView(_ collectionView: NSCollectionView, canDragItemsAt indexPaths: Set<IndexPath>, with event: NSEvent) -> Bool {
+            indexPaths.contains { tile(at: $0) != nil }
+        }
+
+        func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
+                            willBeginAt screenPoint: NSPoint, forItemsAt indexPaths: Set<IndexPath>) {
+            parent.onDragActive(true)
+        }
+
+        func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
+                            endedAt screenPoint: NSPoint, dragOperation operation: NSDragOperation) {
+            parent.onDragActive(false)
+        }
+
+        func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
+            guard let f = tile(at: indexPath)?.file else { return nil }
+            return f.url as NSURL
+        }
 
         // MARK: Prefetching
 

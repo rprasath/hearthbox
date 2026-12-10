@@ -48,6 +48,7 @@ struct AllDocumentsView: View {
                 List(shown) { f in
                     Button { quickLook = f.url } label: { DocumentResultRow(result: SearchResult(file: f, snippet: "", score: 0)) }
                         .buttonStyle(.plain)
+                        .onDrag { NSItemProvider(object: f.url as NSURL) }
                         .contextMenu {
                             Button("Quick Look") { quickLook = f.url }
                             Button("Open") { NSWorkspace.shared.open(f.url) }
@@ -108,6 +109,7 @@ struct PersonDocumentsList: View {
                 List(files) { f in
                     Button { quickLook = f.url } label: { DocumentResultRow(result: SearchResult(file: f, snippet: "", score: 0)) }
                         .buttonStyle(.plain)
+                        .onDrag { NSItemProvider(object: f.url as NSURL) }
                         .contextMenu {
                             Button("Open") { NSWorkspace.shared.open(f.url) }
                             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([f.url]) }

@@ -139,6 +139,20 @@ final class AppModel: ObservableObject {
     @Published var reviewLoaded = false
     /// Chosen folders (or Desktop/Documents/Downloads inside them) that macOS refused to let Hearthbox read.
     @Published var deniedFolders: [String] = []
+    /// Files the Automations rules suggest filing (Suggest mode).
+    @Published var inboxSuggestions: [InboxMatch] = []
+    var inboxCheckTask: Task<Void, Never>?
+    /// The Apple Photos library (read-only, opt-in): its assets and folder photos also in it.
+    @Published var applePhotos: [ApplePhotoAsset] = []
+    @Published var alreadyInPhotos: [AlreadyInPhotos] = []
+    @Published var applePhotosAccess: ApplePhotosLibrary.Access = .notAsked
+    var applePhotosTask: Task<Void, Never>?
+    var applePhotosSyncDebounce: Task<Void, Never>?
+    var applePhotosObserver: ApplePhotosObserver?
+    var inboxTimer: Timer?
+    var overdueTimer: Timer?
+    /// A drag that started in Hearthbox's own grid is under way (so the window doesn't offer "Sort these").
+    @Published var internalDragActive = false
 
     /// Non-nil while something long is running; shown in the toolbar.
     @Published var activity: String?
@@ -169,6 +183,11 @@ final class AppModel: ObservableObject {
     @Published var cleanupScanned = false
 
     let index: FileIndex
+    /// Folder watching (AppModel+Watching).
+    var watcher: FolderWatcher?
+    var watchResumeID: UInt64?
+    var pendingWatchActions: [WatchAction] = []
+    var watchUpdateRunning = false
     private var accessedURLs: [URL] = []
     private var mountObserver: NSObjectProtocol?
     var queueTask: Task<Void, Never>?
@@ -200,6 +219,10 @@ final class AppModel: ObservableObject {
         refreshThumbnailCache()
         autoTrashOldReviewItems()
         checkForUpdatesIfDue()
+        startWatching()
+        startInboxTimer()
+        if config.includeApplePhotos { syncApplePhotos() }
+        startOverdueBackupCheck()
     }
 
     /// Off the main thread: removes thumbnails of files that left the index, trims the cache to
@@ -244,6 +267,7 @@ final class AppModel: ObservableObject {
         if role == .backup { config.folders.removeAll { $0.role == .backup } }
         config.folders.append(SourceFolder(path: path, role: role, bookmark: bookmark))
         saveConfig()
+        startWatching()
     }
 
     /// "Scan my whole Mac": the home folder plus, one by one, each external drive. Each is
@@ -284,6 +308,7 @@ final class AppModel: ObservableObject {
     func removeFolder(_ folder: SourceFolder) {
         config.folders.removeAll { $0.path == folder.path }
         saveConfig()
+        startWatching()
     }
 
     func pickLibraryFolder() {
@@ -324,6 +349,7 @@ final class AppModel: ObservableObject {
         refreshBackupStatus()
         reloadHistory()
         cloudOnlyCount = (try? index.cloudCount()) ?? 0
+        if config.includeApplePhotos && !applePhotos.isEmpty { recomputeAlreadyInPhotos() }
     }
 
     func reloadHistory() {
@@ -379,6 +405,7 @@ final class AppModel: ObservableObject {
                 self.startBackgroundWork()
                 self.refreshThumbnailCache()
                 self.checkFolderAccess()
+                self.applyWatchActionsWhenIdle()
             }
         }
     }
@@ -564,12 +591,14 @@ final class AppModel: ObservableObject {
         config.backgroundPaused = true
         saveConfig()
         queueTask?.cancel()
+        stopWatching()
     }
 
     func resumeBackgroundWork() {
         config.backgroundPaused = false
         saveConfig()
         startBackgroundWork()
+        startWatching()
     }
 
     // MARK: Photos
@@ -912,8 +941,10 @@ final class AppModel: ObservableObject {
                     if !r.failed.isEmpty { msg += " \(r.failed.count) could not be copied." }
                     if r.inCloud > 0 { msg += " \(r.inCloud) only in iCloud were skipped." }
                     self.lastMessage = msg
+                    self.post(Notices.backupFinished(copied: r.copied, checked: r.verified, failed: r.failed.count))
                 } else {
                     self.lastMessage = "Backup failed."
+                    self.post(Notices.backupFailed("The backup drive could not be written to. Check that it is plugged in and has space."))
                 }
                 self.refreshBackupStatus()
             }

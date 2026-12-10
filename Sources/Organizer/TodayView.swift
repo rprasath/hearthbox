@@ -5,24 +5,8 @@ import SwiftUI
 struct TodayView: View {
     @EnvironmentObject var model: AppModel
 
-    private var inputs: TodayInputs {
-        var i = TodayInputs()
-        i.documentsToSort = model.documentSuggestions.count
-        i.duplicateGroups = model.duplicateGroups.count
-        i.duplicateBytes = model.duplicateGroups.reduce(0) { $0 + $1.reclaimableBytes }
-        i.similarStacks = model.stacks.count
-        i.reviewCount = model.reviewItems.count
-        i.reviewBytes = model.reviewItems.reduce(0) { $0 + $1.size }
-        i.backupConfigured = model.config.backupFolder != nil
-        i.backupDriveConnected = model.backupDestination != nil
-        i.lastBackup = model.backupStatus?.lastBackup
-        i.filesWaitingForBackup = model.backupStatus?.pendingFiles ?? 0
-        i.cloudOnly = model.cloudOnlyCount
-        return i
-    }
-
     var body: some View {
-        let cards = TodayCards.cards(inputs)
+        let cards = TodayCards.cards(model.todayInputs)
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text(Date().formatted(date: .complete, time: .omitted)).font(.title3).foregroundStyle(.secondary)
@@ -59,6 +43,8 @@ struct TodayView: View {
     private func icon(_ k: TodayCard.Kind) -> String {
         switch k {
         case .toSort: "tray.and.arrow.down"
+        case .automations: "wand.and.stars"
+        case .alreadyInPhotos: "photo.stack"
         case .duplicates: "square.on.square"
         case .similar: "square.stack.3d.down.right"
         case .review: "tray.2"
@@ -70,8 +56,8 @@ struct TodayView: View {
     private func color(_ k: TodayCard.Kind) -> Color {
         switch k {
         case .backup: .orange
-        case .toSort: .blue
-        case .duplicates, .similar: .purple
+        case .toSort, .automations: .blue
+        case .duplicates, .similar, .alreadyInPhotos: .purple
         case .review: .gray
         case .iCloud: .teal
         }

@@ -27,6 +27,12 @@ struct MemoriesView: View {
                     LazyHStack(spacing: 14) {
                         ForEach(albums) { a in
                             AlbumCard(album: a, selected: a.id == current?.id) { selected = a.id }
+                                .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+                                    // Your own albums take photos dragged from the grid, Search or Finder.
+                                    guard a.id.hasPrefix("album-"), let id = Int64(a.id.dropFirst("album-".count)) else { return false }
+                                    Task { model.addDropped(await FileDrops.urls(from: providers), toAlbum: id) }
+                                    return true
+                                }
                         }
                     }
                     .padding(20)
@@ -55,7 +61,7 @@ struct MemoriesView: View {
                 }
             }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("Select photos on the Photos screen and choose Add to album.") }
+        } message: { Text("Select photos on the Photos screen and choose Add to album, or drag them onto the album.") }
         .onAppear(perform: reload)
         .onChange(of: model.albums) { _, _ in reload() }
         .onChange(of: model.profiles) { _, _ in reload() }

@@ -2,14 +2,14 @@
 # Builds a release Hearthbox.app in ./dist, ad-hoc signed (no paid Apple Developer ID, so it is not
 # notarized), plus dist/Hearthbox-<version>.zip and dist/Hearthbox-<version>.dmg for GitHub Releases.
 #
-#   scripts/make-app.sh                 # version 0.2.0 (or $VERSION), build number = git commit count
+#   scripts/make-app.sh                 # version 0.3.0 (or $VERSION), build number = git commit count
 #   VERSION=0.3.0 scripts/make-app.sh
 #   NO_APPLE_INTELLIGENCE=1 scripts/make-app.sh   # compile out Apple Intelligence / face grouping
 #                                                 # (for SDKs that lack them, e.g. older CI runners)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="${VERSION:-0.2.0}"
+VERSION="${VERSION:-0.3.0}"
 VERSION="${VERSION#v}"
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 
@@ -44,6 +44,29 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSPhotoLibraryUsageDescription</key><string>Hearthbox shows your Photos library next to your folders and finds folder copies of photos that are already in it. It only reads: the library is never changed and nothing is downloaded from iCloud.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Hearthbox asks Photos to show an item when you choose Open in Photos.</string>
+  <key>NSServices</key>
+  <array>
+    <dict>
+      <key>NSMenuItem</key><dict><key>default</key><string>Sort with Hearthbox</string></dict>
+      <key>NSMessage</key><string>sortWithHearthbox</string>
+      <key>NSPortName</key><string>Hearthbox</string>
+      <key>NSRequiredContext</key><dict/>
+      <key>NSSendFileTypes</key>
+      <array><string>public.image</string><string>public.movie</string><string>public.content</string><string>public.folder</string></array>
+    </dict>
+  </array>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Photos, videos, documents and folders</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array><string>public.image</string><string>public.movie</string><string>public.content</string><string>public.folder</string></array>
+    </dict>
+  </array>
   <key>NSHumanReadableCopyright</key><string>Open source · github.com/rprasath/hearthbox</string>
 </dict></plist>
 PLIST

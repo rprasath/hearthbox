@@ -10,6 +10,7 @@ struct DuplicatesView: View {
     @State private var filter: DuplicateKind?
     @State private var kindFilter: FileKind?
     @State private var selectedID: String?
+    @State private var showingAlreadyInPhotos = false
 
     /// This screen's groups (its scope only).
     private var scoped: [DuplicateGroup] { scope.filter(model.duplicateGroups) }
@@ -41,6 +42,17 @@ struct DuplicatesView: View {
             }
             .padding(.horizontal, 20).padding(.vertical, 10)
             Divider()
+            if scope == .media && model.config.includeApplePhotos && !model.alreadyInPhotos.isEmpty {
+                HStack {
+                    ApplePhotosBadge()
+                    Text("\(model.alreadyInPhotos.count) folder photos are already in your Apple Photos library.").font(.callout)
+                    Spacer()
+                    Button("Review Copies…") { showingAlreadyInPhotos = true }
+                }
+                .padding(.horizontal, 20).padding(.vertical, 8)
+                .background(Color.pink.opacity(0.07))
+                Divider()
+            }
 
             if scoped.isEmpty {
                 ContentUnavailableView {
@@ -79,6 +91,7 @@ struct DuplicatesView: View {
         }
         // Keep the filter chips at the top instead of centred vertically.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .sheet(isPresented: $showingAlreadyInPhotos) { AlreadyInPhotosSheet().environmentObject(model) }
         .navigationTitle(scope == .media ? "Photo Duplicates" : "Document Duplicates")
         .navigationSubtitle("\(scoped.count) groups · \(ByteCountFormatter.string(fromByteCount: reclaimable, countStyle: .file)) can be freed"
                             + (model.queue.pendingFingerprints > 0 ? " · \(model.queue.pendingFingerprints.formatted()) files still being fingerprinted" : "")

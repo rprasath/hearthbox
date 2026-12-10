@@ -1,9 +1,10 @@
+import AppKit
 import OrganizerCore
 import SwiftUI
 
 /// The tabs of Hearthbox > Settings… (⌘,). Other screens link here instead of repeating controls.
 enum SettingsTab: String, CaseIterable {
-    case general, aiSearch, backup, privacy, review
+    case general, automations, aiSearch, backup, privacy, review
 }
 
 struct SettingsView: View {
@@ -13,6 +14,7 @@ struct SettingsView: View {
     var body: some View {
         TabView(selection: $tab) {
             GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsTab.general.rawValue)
+            AutomationsSettings().tabItem { Label("Automations", systemImage: "wand.and.stars") }.tag(SettingsTab.automations.rawValue)
             AISearchSettings().tabItem { Label("AI & Search", systemImage: "sparkle.magnifyingglass") }.tag(SettingsTab.aiSearch.rawValue)
             BackupSettings().tabItem { Label("Backup", systemImage: "externaldrive.badge.checkmark") }.tag(SettingsTab.backup.rawValue)
             PrivacySettings().tabItem { Label("Privacy", systemImage: "hand.raised") }.tag(SettingsTab.privacy.rawValue)
@@ -20,7 +22,10 @@ struct SettingsView: View {
         }
         .environmentObject(model)
         .frame(width: 600)
-        .onChange(of: model.config) { _, _ in model.saveConfig() }
+        .onChange(of: model.config) { _, _ in
+            model.saveConfig()
+            model.startWatching()
+        }
     }
 }
 
@@ -111,12 +116,37 @@ private struct GeneralSettings: View {
     var body: some View {
         Form {
             Section("Folders") { FolderListEditor() }
+            Section("Apple Photos") { ApplePhotosToggle() }
             Section("Organizing") {
                 OrganizeChoices()
                 Picker("Document folders", selection: $model.config.documentLayout) {
                     ForEach(DocumentLayout.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 Toggle("Add topic and person as Finder tags", isOn: $model.config.tagDocumentsInFinder)
+            }
+            Section("Watching") {
+                Toggle("Notice changes in your folders while Hearthbox is open", isOn: $model.config.watchFolders)
+                Text("New, changed and deleted files reach the library within seconds, without Scan Folders Now (⌘R). Pausing background work pauses watching too.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Menu bar") {
+                Toggle("Show Hearthbox in the menu bar", isOn: $model.config.showMenuBarExtra)
+                Toggle("Keep running in the menu bar when the window is closed", isOn: $model.config.keepRunningInMenuBar)
+                    .disabled(!model.config.showMenuBarExtra)
+                Text("Folder watching, automations and backups when the drive is plugged in keep working with the window closed. Quit from the menu bar.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Notifications") {
+                Toggle("When a backup finishes or fails", isOn: $model.config.notifyBackup)
+                Toggle("When an automation files something", isOn: $model.config.notifyAutomation)
+                Toggle("When the last backup is over a week old and the drive isn't plugged in", isOn: $model.config.notifyBackupOverdue)
+                HStack {
+                    Text("macOS asks once, the first time Hearthbox has something to tell you.").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Notification Settings…") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!)
+                    }
+                }
             }
             Section("Updates") {
                 Toggle("Check for new versions once a day", isOn: $model.config.checkForUpdates)
@@ -127,6 +157,19 @@ private struct GeneralSettings: View {
                     Button("Check Now") { model.checkForUpdates(userAsked: true) }
                 }
             }
+        }
+        .formStyle(.grouped)
+        .frame(minHeight: 520)
+    }
+}
+
+private struct AutomationsSettings: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        Form {
+            Section("Inbox folders") { InboxFoldersEditor() }
+            Section("Rules") { InboxRulesEditor() }
         }
         .formStyle(.grouped)
         .frame(minHeight: 520)

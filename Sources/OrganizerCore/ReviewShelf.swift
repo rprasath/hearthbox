@@ -30,6 +30,9 @@ public enum ReviewShelf {
 
     /// The reason for a file at `relativePath` inside a Review folder. The legacy folder held
     /// duplicates at the top level, so anything not in a known reason folder there is a duplicate.
+    /// Folder photos that are also in the Apple Photos library.
+    public static let alreadyInPhotos = "Already in Photos"
+
     public static func reason(forRelativePath rel: String, legacy: Bool, known: Set<String> = knownReasons) -> String {
         let parts = rel.split(separator: "/").map(String.init)
         guard parts.count > 1 else { return legacy ? duplicates : "Other" }
@@ -41,7 +44,7 @@ public enum ReviewShelf {
 
     /// Reason folders Hearthbox makes (the legacy folder mixes them with duplicates' own folders).
     public static var knownReasons: Set<String> {
-        Set([duplicates, "Cleanup", "Similar shots", "Removed from library"] + FreeUpKind.allCases.map(\.title))
+        Set([duplicates, "Cleanup", "Similar shots", "Removed from library", alreadyInPhotos, "Automations"] + FreeUpKind.allCases.map(\.title))
     }
 
     /// Every file parked in `roots` (missing roots are skipped), newest first. A package (an app,

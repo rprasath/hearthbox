@@ -58,6 +58,7 @@ private struct ChooseFoldersStep: View {
                 .padding(12)
                 .background(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.25)))
         }
+        VStack(alignment: .leading, spacing: 4) { ApplePhotosToggle() }
 
         let prompts = FolderAccess.promptedLocations(for: sources, home: home)
         if !prompts.isEmpty {

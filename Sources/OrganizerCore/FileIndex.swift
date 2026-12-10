@@ -61,6 +61,7 @@ public final class FileIndex: @unchecked Sendable {
         try migrateToVersion4()
         try migrateToVersion5()
         try migrateToVersion6()
+        try migrateToVersion7()
         try db.execute("PRAGMA user_version=\(Self.currentSchemaVersion)")
     }
 
@@ -72,7 +73,19 @@ public final class FileIndex: @unchecked Sendable {
     /// 1: files, backups, moves. 2: background queue + AI results. 3: family, faces, Finder tags.
     /// 4: favourites, shot scores and stacks, family marks, albums, places, video lengths.
     /// 5: search. 6: crash-safe move journal (pending/done) and a label per batch (History).
-    public static let currentSchemaVersion = 6
+    /// 7: the Apple Photos library as a separate, read-only source.
+    public static let currentSchemaVersion = 7
+
+    func migrateToVersion7() throws {
+        try db.execute("""
+            CREATE TABLE IF NOT EXISTS apple_photos (
+                local_id TEXT PRIMARY KEY, created REAL, lat REAL, lon REAL, video INTEGER NOT NULL DEFAULT 0,
+                favorite INTEGER NOT NULL DEFAULT 0, width INTEGER NOT NULL DEFAULT 0, height INTEGER NOT NULL DEFAULT 0,
+                size INTEGER NOT NULL DEFAULT 0, duration REAL NOT NULL DEFAULT 0, phash INTEGER,
+                hash_failed INTEGER NOT NULL DEFAULT 0, seen REAL NOT NULL)
+            """)
+        try db.execute("CREATE INDEX IF NOT EXISTS apple_photos_created ON apple_photos(created)")
+    }
 
     func migrateToVersion6() throws {
         // A move is journalled as pending before the file moves and marked done after the index
@@ -205,6 +218,26 @@ public final class FileIndex: @unchecked Sendable {
     @discardableResult
     public func removeUnseen(root: String, before: Date) throws -> Int {
         let n = try db.execute("DELETE FROM files WHERE root=? AND seen<?", [root, before])
+        if n > 0 { try deleteOrphanRows() }
+        return n
+    }
+
+    /// Removes rows under `folder` (in `root`) not seen since `before`: files that left a folder a
+    /// watcher reported. Returns how many.
+    @discardableResult
+    public func removeUnseen(root: String, under folder: String, before: Date) throws -> Int {
+        let prefix = folder.hasSuffix("/") ? folder : folder + "/"
+        let n = try db.execute("DELETE FROM files WHERE root=? AND substr(path, 1, ?)=? AND seen<?",
+                               [root, prefix.unicodeScalars.count, prefix, before])
+        if n > 0 { try deleteOrphanRows() }
+        return n
+    }
+
+    /// Removes a file, or a folder's files, that no longer exist. Returns how many rows went.
+    @discardableResult
+    public func removeTree(_ path: String) throws -> Int {
+        let prefix = path + "/"
+        let n = try db.execute("DELETE FROM files WHERE path=? OR substr(path, 1, ?)=?", [path, prefix.unicodeScalars.count, prefix])
         if n > 0 { try deleteOrphanRows() }
         return n
     }
