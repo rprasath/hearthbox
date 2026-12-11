@@ -1,6 +1,13 @@
 import AppKit
 import OrganizerCore
 
+struct BaseInfo: Equatable {
+    var path: String
+    var drive: String
+    var free: Int64
+    var isICloud: Bool
+}
+
 /// The library's three bases: Documents, Photos and Videos, each a folder of its own on any drive.
 extension AppModel {
     /// Folders a file moved into the library joins (each base, or the library folder holding it).
@@ -19,31 +26,49 @@ extension AppModel {
         }
     }
 
-    struct BaseInfo {
-        var path: String
-        var drive: String
-        var free: Int64
-        var isICloud: Bool
-    }
-
+    /// Path, drive, free space and iCloud badge of a base, from the last background read.
     func baseInfo(_ kind: LibraryBases.Kind) -> BaseInfo? {
         guard let p = base(kind) else { return nil }
-        let probe = SystemVolumeProbe()
-        let local = SystemVolumeProbe.cloudService(for: p, home: homePath, syncedFolders: []) == nil
-        let facts = probe.facts(for: LibraryBases.existingAncestor(p))
-        // iCloud folders: free space is this Mac's disk (where the local copies are kept).
-        let disk = local ? facts : SystemVolumeProbe().facts(for: homePath + "/Library")
-        let isICloud = LibraryBases.isICloud(p, home: homePath, syncedFolders: probe.syncedFolders)
-        let drive = isICloud ? "iCloud Drive (on This Mac)" : (facts?.name ?? "Not connected")
-        let free = isICloud ? (disk?.free ?? 0) : (facts?.free ?? 0)
-        return BaseInfo(path: p, drive: drive, free: free, isICloud: isICloud)
+        if let i = baseInfos[kind.rawValue], i.path == p { return i }
+        return BaseInfo(path: p, drive: "…", free: 0, isICloud: LibraryBases.isICloud(p, home: homePath, syncedFolders: syncedFoldersCache))
+    }
+
+    /// Reads drives and the bases' drives in the background, then shows them.
+    func refreshDriveFacts() {
+        driveFactsTask?.cancel()
+        let home = homePath
+        let bases = LibraryBases.Kind.allCases.compactMap { k in base(k).map { (k, $0) } }
+        let mine = Set(poolMembers.map(\.driveID)), me = MacID.current()
+        driveFactsTask = Task.detached(priority: .userInitiated) {
+            let probe = SystemVolumeProbe()
+            let drives = probe.mounted()
+            var infos: [String: BaseInfo] = [:]
+            for (k, p) in bases {
+                if Task.isCancelled { return }
+                let isICloud = LibraryBases.isICloud(p, home: home, syncedFolders: probe.syncedFolders)
+                // iCloud folders: free space is this Mac's disk (where the local copies are kept).
+                let facts = probe.facts(for: isICloud ? home + "/Library" : LibraryBases.existingAncestor(p))
+                infos[k.rawValue] = BaseInfo(path: p, drive: isICloud ? "iCloud Drive (on This Mac)" : (facts?.name ?? "Not connected"),
+                                             free: facts?.free ?? 0, isICloud: isICloud)
+            }
+            let foreign = drives.compactMap { v -> (VolumeFacts, String)? in
+                guard !mine.contains(v.volumeUUID), let owner = PoolStore.ownerMac(mountPath: v.mountPath), owner != me else { return nil }
+                return (v, owner)
+            }
+            let synced = probe.syncedFolders
+            await MainActor.run {
+                self.mountedDrives = drives
+                self.baseInfos = infos
+                self.syncedFoldersCache = synced
+                self.foreignPoolDrives = foreign
+            }
+        }
     }
 
     /// Defaults for a new setup (Documents in ~/Documents, photos and videos on the largest drive).
     func suggestedBases() -> [LibraryBases.Kind: String] {
-        let probe = SystemVolumeProbe()
         let pool = Set(poolMembers.map(\.mountPath))
-        let drives = probe.mounted().map { LibraryBases.Candidate(mountPath: $0.mountPath, free: $0.free, isCloud: $0.physicalID.hasPrefix("cloud:")) }
+        let drives = mountedDrives.map { LibraryBases.Candidate(mountPath: $0.mountPath, free: $0.free, isCloud: $0.physicalID.hasPrefix("cloud:")) }
         return LibraryBases.defaults(home: homePath, drives: drives, poolMounts: pool)
     }
 
@@ -55,6 +80,7 @@ extension AppModel {
         config.videosBase = d[.videos]
         saveConfig()
         createBaseFolders()
+        refreshDriveFacts()
         measureOneLibrary()
         refreshProtection()
     }
@@ -103,6 +129,7 @@ extension AppModel {
         config.organizeMode = .libraryFolder
         saveConfig()
         createBaseFolders()
+        refreshDriveFacts()
         if let old, !toMove.isEmpty {
             var taken = Set<String>()
             let moves = toMove.map { f -> PlannedMove in
@@ -123,7 +150,7 @@ extension AppModel {
     /// "Photos" or "Videos" when that base is inside iCloud.
     var mediaBaseInICloud: String? {
         guard config.organizeMode == .libraryFolder, config.photosBase != nil || config.videosBase != nil else { return nil }
-        let synced = LibraryBases.syncedFolders(home: homePath)
+        let synced = syncedFoldersCache
         if let p = config.photosBase, LibraryBases.isICloud(p, home: homePath, syncedFolders: synced) { return "Photos" }
         if let v = config.videosBase, LibraryBases.isICloud(v, home: homePath, syncedFolders: synced) { return "Videos" }
         return nil
@@ -140,32 +167,46 @@ extension AppModel {
 
     // MARK: Size preview
 
-    private func sizePreview(_ items: [(to: String, size: Int64, kind: FileKind)]) -> LibraryBases.Preview {
-        let probe = SystemVolumeProbe(), home = homePath, synced = probe.syncedFolders
-        let bases = config.libraryBases + config.libraryRoots
-        return LibraryBases.preview(items, bases: bases, free: { p in
-            probe.facts(for: LibraryBases.existingAncestor(p)).map { f in
+    /// What the previews need from the settings, taken on the main thread and used in the background.
+    struct PreviewContext: Sendable {
+        let bases: [String]
+        let home: String
+        let warnBytes: Int64
+    }
+
+    var previewContext: PreviewContext {
+        PreviewContext(bases: config.libraryBases + config.libraryRoots, home: homePath,
+                       warnBytes: Int64(config.pool.iCloudWarnGB * 1_000_000_000))
+    }
+
+    /// Runs in the background: reads sizes and free space (a stat per file, so never on the main thread).
+    nonisolated static func sizePreview(_ items: [(to: String, size: Int64, kind: FileKind)], _ c: PreviewContext) -> LibraryBases.Preview {
+        let probe = SystemVolumeProbe(home: c.home), synced = probe.syncedFolders, home = c.home
+        var freeCache: [String: Int64] = [:]
+        return LibraryBases.preview(items, bases: c.bases, free: { p in
+            if let f = freeCache[p] { return f }
+            let f = probe.facts(for: LibraryBases.existingAncestor(p)).map { f in
                 f.physicalID.hasPrefix("cloud:") ? (probe.facts(for: home + "/Library")?.free ?? 0) : f.free
             } ?? 0
-        }, isICloud: { LibraryBases.isICloud($0, home: home, syncedFolders: synced) },
-           warnBytes: Int64(config.pool.iCloudWarnGB * 1_000_000_000))
+            freeCache[p] = f
+            return f
+        }, isICloud: { LibraryBases.isICloud($0, home: home, syncedFolders: synced) }, warnBytes: c.warnBytes)
     }
 
     /// Copy to the library: GB per base, upload to iCloud, room on each drive.
-    func copyPreview(_ plan: [OneLibrary.PlannedCopy]) -> LibraryBases.Preview {
-        sizePreview(plan.map { c in (c.to, fileSize(c.from), FileKind(fileExtension: (c.from as NSString).pathExtension)) })
+    nonisolated static func copyPreview(_ plan: [OneLibrary.PlannedCopy], _ c: PreviewContext) -> LibraryBases.Preview {
+        sizePreview(plan.map { p in (p.to, fileSize(p.from), FileKind(fileExtension: (p.from as NSString).pathExtension)) }, c)
     }
 
     /// Moves into the library: what goes to each base, when files change drives or go into iCloud.
-    func movePreview(_ moves: [PlannedMove]) -> LibraryBases.Preview? {
-        let bases = config.libraryBases
-        let into = moves.filter { m in m.isMove && bases.contains { m.to.hasPrefix($0 + "/") } }
+    nonisolated static func movePreview(_ moves: [PlannedMove], _ c: PreviewContext) -> LibraryBases.Preview? {
+        let into = moves.filter { m in m.isMove && c.bases.contains { m.to.hasPrefix($0 + "/") } }
         guard !into.isEmpty else { return nil }
-        let p = sizePreview(into.map { m in (m.to, fileSize(m.from), FileKind(fileExtension: (m.from as NSString).pathExtension)) })
+        let p = sizePreview(into.map { m in (m.to, fileSize(m.from), FileKind(fileExtension: (m.from as NSString).pathExtension)) }, c)
         return p.destinations.isEmpty ? nil : p
     }
 
-    private func fileSize(_ path: String) -> Int64 {
+    nonisolated static func fileSize(_ path: String) -> Int64 {
         Int64((try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)??.int64Value ?? 0)
     }
 
@@ -173,8 +214,8 @@ extension AppModel {
 
     /// Library files only in iCloud are downloaded in small batches so the pool can copy them.
     func libraryCloudFetch() -> LibraryCloudFetch? {
-        let probe = SystemVolumeProbe(), home = homePath
-        let bases = config.libraryBases.filter { LibraryBases.isICloud($0, home: home, syncedFolders: probe.syncedFolders) }
+        let home = homePath, synced = syncedFoldersCache
+        let bases = config.libraryBases.filter { LibraryBases.isICloud($0, home: home, syncedFolders: synced) }
         guard !bases.isEmpty else { return nil }
         var f = LibraryCloudFetch(index: index, bases: bases, provider: SystemUbiquity(), free: { _ in
             SystemVolumeProbe().facts(for: home + "/Library")?.free ?? 0

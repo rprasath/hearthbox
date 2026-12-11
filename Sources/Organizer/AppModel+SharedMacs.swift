@@ -205,13 +205,7 @@ extension AppModel {
     }
 
     /// Pool drives of another Mac that are plugged in here: Hearthbox does not write to them unless asked.
-    func findForeignPoolDrives() {
-        let me = MacID.current(), mine = Set(poolMembers.map(\.driveID))
-        foreignPoolDrives = SystemVolumeProbe().mounted().compactMap { v in
-            guard !mine.contains(v.volumeUUID), let owner = PoolStore.ownerMac(mountPath: v.mountPath), owner != me else { return nil }
-            return (v, owner)
-        }
-    }
+    func findForeignPoolDrives() { refreshDriveFacts() }
 
     /// For a companion's Today: about the home Mac.
     var homeMacLine: String? {

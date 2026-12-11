@@ -71,6 +71,7 @@ public enum LibraryBases {
     public struct Preview: Equatable, Sendable {
         public var destinations: [Destination] = []
         public var iCloudWarnBytes: Int64 = 5_000_000_000
+        public init(destinations: [Destination] = []) { self.destinations = destinations }
         public var totalBytes: Int64 { destinations.reduce(0) { $0 + $1.bytes } }
         /// What would be uploaded to iCloud.
         public var iCloudBytes: Int64 { destinations.filter(\.isICloud).reduce(0) { $0 + $1.bytes } }
@@ -215,5 +216,34 @@ extension LibraryBases {
         var p = path
         while p.count > 1 && !FileManager.default.fileExists(atPath: p) { p = (p as NSString).deletingLastPathComponent }
         return p
+    }
+}
+
+/// Free space checks before writing: a full disk stops the job with a message instead of failing
+/// file after file (or crashing).
+public enum DiskSpace {
+    /// Below this, Hearthbox stops writing to that disk.
+    public static let minimumFree: Int64 = 500_000_000
+
+    public static func free(_ path: String) -> Int64? {
+        let url = URL(fileURLWithPath: LibraryBases.existingAncestor(path))
+        guard let v = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey]) else { return nil }
+        return max(v.volumeAvailableCapacityForImportantUsage ?? 0, Int64(v.volumeAvailableCapacity ?? 0))
+    }
+
+    public static func isLow(_ path: String, needing bytes: Int64 = 0) -> Bool {
+        guard let f = free(path) else { return false }
+        return f < minimumFree + bytes
+    }
+
+    public static func volumeName(_ path: String) -> String {
+        let url = URL(fileURLWithPath: LibraryBases.existingAncestor(path))
+        let v = try? url.resourceValues(forKeys: [.volumeNameKey, .volumeIsInternalKey])
+        if v?.volumeIsInternal == true && !path.hasPrefix("/Volumes/") { return "Your Mac's disk" }
+        return v?.volumeName ?? "The disk"
+    }
+
+    public static func fullMessage(_ path: String) -> String {
+        "\(volumeName(path)) is full. Hearthbox stopped writing to it; free some space and it carries on."
     }
 }

@@ -3,7 +3,21 @@ import SQLite3
 
 public struct SQLiteError: Error, CustomStringConvertible {
     public let message: String
+    public var code: Int32 = 0
+    public init(message: String, code: Int32 = 0) { self.message = message; self.code = code }
     public var description: String { "SQLite: \(message)" }
+    /// The disk holding the index is full (SQLITE_FULL) or could not be written (SQLITE_IOERR).
+    public var isDiskFull: Bool { code & 0xff == SQLITE_FULL || message.localizedCaseInsensitiveContains("disk is full") }
+}
+
+/// True for a write that failed because the disk is full, from SQLite or the file system.
+public func isDiskFullError(_ error: Error) -> Bool {
+    if let e = error as? SQLiteError { return e.isDiskFull }
+    let ns = error as NSError
+    if ns.domain == NSPOSIXErrorDomain && ns.code == Int(ENOSPC) { return true }
+    if ns.domain == NSCocoaErrorDomain && ns.code == NSFileWriteOutOfSpaceError { return true }
+    if let u = ns.userInfo[NSUnderlyingErrorKey] as? Error { return isDiskFullError(u) }
+    return false
 }
 
 private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
@@ -68,7 +82,7 @@ public final class SQLiteDatabase: @unchecked Sendable {
         defer { sqlite3_finalize(stmt) }
         var rc = sqlite3_step(stmt)
         while rc == SQLITE_ROW { rc = sqlite3_step(stmt) }
-        guard rc == SQLITE_DONE else { throw SQLiteError(message: lastError) }
+        guard rc == SQLITE_DONE else { throw SQLiteError(message: lastError, code: sqlite3_extended_errcode(db)) }
         return Int(sqlite3_changes(db))
     }
 
@@ -81,7 +95,7 @@ public final class SQLiteDatabase: @unchecked Sendable {
         while true {
             let rc = sqlite3_step(stmt)
             if rc == SQLITE_DONE { break }
-            guard rc == SQLITE_ROW else { throw SQLiteError(message: lastError) }
+            guard rc == SQLITE_ROW else { throw SQLiteError(message: lastError, code: sqlite3_extended_errcode(db)) }
             var dict: [String: SQLValue] = [:]
             for i in 0..<cols {
                 let name = String(cString: sqlite3_column_name(stmt, i))

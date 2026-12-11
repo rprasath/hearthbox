@@ -16,7 +16,7 @@ struct PendingPlan: Identifiable {
     let label: String
     let newRoots: [String]
     /// Where the files go and what that takes (drive space, iCloud upload).
-    let sizes: LibraryBases.Preview?
+    var sizes: LibraryBases.Preview?
     let then: (() -> Void)?
 }
 
@@ -267,6 +267,16 @@ final class AppModel: ObservableObject {
     @Published var protection: ProtectionReport?
     @Published var poolMembers: [PoolMember] = []
     @Published var poolStatus: PoolStatus?
+    var reloadGeneration = 0
+    var countingQueueFlag = false
+    /// Set while a scan runs: Stop sets it.
+    @Published var scanCancel: CancelFlag?
+    /// Drives plugged in now and the library folders' drives, read in the background (asking macOS
+    /// about a sleeping disk can take seconds, so never while the screen draws).
+    @Published var mountedDrives: [VolumeFacts] = []
+    @Published var baseInfos: [String: BaseInfo] = [:]
+    var syncedFoldersCache: [String] = []
+    var driveFactsTask: Task<Void, Never>?
     /// Library files only in iCloud, brought down for backup: still waiting (and how many arrived).
     @Published var libraryCloudWaiting = 0
     /// One library: what is where, and the folders whose files are safe in the library and pool.
@@ -300,7 +310,10 @@ final class AppModel: ObservableObject {
         } catch {
             // Fall back to memory so the app still opens; the user sees the error.
             index = try! FileIndex.inMemory()
-            lastMessage = "Could not open the library index: \(error.localizedDescription)"
+            let dir = LibraryConfig.supportDirectory.path
+            lastMessage = isDiskFullError(error) || DiskSpace.isLow(dir)
+                ? DiskSpace.fullMessage(dir) + " Until then nothing found is saved."
+                : "Could not open the library index: \(error.localizedDescription)"
         }
         // A crash between moving a file and recording it leaves a pending journal row: finish or drop it.
         _ = try? FileMover(index: index).reconcile()
@@ -402,7 +415,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Mounted drives under /Volumes, not the startup disk.
-    static func externalVolumes() -> [URL] {
+    nonisolated static func externalVolumes() -> [URL] {
         let keys: [URLResourceKey] = [.volumeIsRootFileSystemKey, .volumeIsBrowsableKey]
         let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []
         return urls.filter { url in
@@ -442,19 +455,42 @@ final class AppModel: ObservableObject {
 
     // MARK: Scanning
 
+    /// Everything the screens show from the index, read in the background (with hundreds of
+    /// thousands of files from drives this takes seconds) and then shown at once. A newer reload
+    /// wins over an older one still running.
     func reloadFromIndex() {
-        photos = outsideReview((try? index.files(kind: .photo)) ?? [])
-        videos = outsideReview((try? index.files(kind: .video)) ?? [])
-        documents = outsideReview((try? index.files(kind: .document)) ?? [])
-        reloadPhotoExtras()
-        profiles = (try? index.profiles()) ?? []
-        refreshQueueCounts()
-        reloadDocumentSuggestions()
-        reloadFaces()
-        refreshBackupStatus()
-        reloadHistory()
-        cloudOnlyCount = (try? index.cloudCount()) ?? 0
-        if config.includeApplePhotos && !applePhotos.isEmpty { recomputeAlreadyInPhotos() }
+        reloadGeneration += 1
+        let gen = reloadGeneration
+        let index = self.index, prefixes = config.reviewPrefixes, withFaces = faceEngine != nil
+        Task.detached(priority: .userInitiated) {
+            func outside(_ files: [IndexedFile]) -> [IndexedFile] {
+                prefixes.isEmpty ? files : files.filter { f in !prefixes.contains { f.path.hasPrefix($0) } }
+            }
+            let photos = outside((try? index.files(kind: .photo)) ?? [])
+            let videos = outside((try? index.files(kind: .video)) ?? [])
+            let documents = outside((try? index.files(kind: .document)) ?? [])
+            let extras = PhotoExtras.load(index)
+            let profiles = (try? index.profiles()) ?? []
+            let names = Dictionary(profiles.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+            let faceGroups = withFaces ? ((try? FaceStore(index: index).groups()) ?? []) : []
+            let peopleByPhoto = withFaces ? ((try? FaceStore(index: index).peopleByPhoto(names: names)) ?? [:]) : [:]
+            let cloud = (try? index.cloudCount()) ?? 0
+            await MainActor.run {
+                guard gen == self.reloadGeneration else { return }
+                self.photos = photos
+                self.videos = videos
+                self.documents = documents
+                self.apply(extras)
+                self.profiles = profiles
+                if withFaces { self.faceGroups = faceGroups; self.peopleByPhoto = peopleByPhoto }
+                self.cloudOnlyCount = cloud
+                self.refreshQueueCounts()
+                self.reloadDocumentSuggestions()
+                self.refreshBackupStatus()
+                self.reloadHistory()
+                if self.config.includeApplePhotos && !self.applePhotos.isEmpty { self.recomputeAlreadyInPhotos() }
+            }
+        }
     }
 
     func reloadHistory() {
@@ -492,20 +528,37 @@ final class AppModel: ObservableObject {
         let index = self.index
         let explicit = config.explicitScanPaths
         let excluded = Dictionary(uniqueKeysWithValues: roots.map { ($0, config.excludedPaths(whenScanning: $0)) })
+        let cancel = CancelFlag()
+        scanCancel = cancel
         Task.detached(priority: .userInitiated) {
             var total = ScanResult()
             for root in roots {
+                if cancel.isSet { break }
                 var scanner = Scanner(index: index, excludedPaths: excluded[root] ?? [], minPhotoBytes: Scanner.iconSizeLimit)
                 scanner.explicitPaths = explicit
-                let r = (try? scanner.scan(root: URL(fileURLWithPath: root)) { p in
-                    Task { @MainActor in self.activity = "Scanning \((p.root as NSString).lastPathComponent): \(p.filesSeen) files" }
-                }) ?? ScanResult()
+                let r = (try? scanner.scan(root: URL(fileURLWithPath: root), progress: { p in
+                    Task { @MainActor in
+                        if self.scanCancel === cancel { self.activity = "Scanning \((p.root as NSString).lastPathComponent): \(p.filesSeen.formatted()) files" }
+                    }
+                }, isCancelled: { cancel.isSet })) ?? ScanResult()
                 total.added += r.added; total.changed += r.changed; total.unchanged += r.unchanged
                 total.removed += r.removed; total.failed += r.failed; total.inCloud += r.inCloud
+                if let s = r.stopped { total.stopped = s; break }
             }
-            let summary = total
+            let summary = total, stopped = cancel.isSet
             await MainActor.run {
                 self.activity = nil
+                self.scanCancel = nil
+                if let s = summary.stopped {
+                    self.lastMessage = "Scan stopped: " + s
+                    self.reloadFromIndex()
+                    return
+                }
+                if stopped {
+                    self.lastMessage = "Scan stopped. What was found so far is kept; the next scan carries on."
+                    self.reloadFromIndex()
+                    return
+                }
                 self.reloadFromIndex()
                 self.reloadScanUnits()
                 self.refreshProtection()
@@ -531,27 +584,9 @@ final class AppModel: ObservableObject {
 
     // MARK: Background queue (phase 2)
 
+    /// The counts are queries over every file, so they are read in the background.
     func refreshQueueCounts() {
-        queue.totalFiles = (try? index.count()) ?? 0
-        queue.pendingFingerprints = (try? index.pendingFingerprintCount()) ?? 0
-        queue.totalDocuments = (try? index.count(kind: .document)) ?? 0
-        queue.pendingDocuments = ((try? index.pendingAnalysisCount()) ?? 0) + ((try? index.pendingPersonMatchCount()) ?? 0)
-        queue.totalPhotos = (try? index.count(kind: .photo)) ?? 0
-        queue.pendingFaces = faceEngine == nil ? 0 : ((try? FaceStore(index: index).pendingCount()) ?? 0)
-        if let t = thumbnailMaker.remainingIfKnown() { queue.pendingThumbnails = t.total - t.done }
-        queue.pendingScores = (try? ShotStore(index: index).pendingCount()) ?? 0
-        queue.stacksPending = ShotStore(index: index).stacksNeedRebuild
-        queue.pendingPlaces = config.lookUpPlaceNames ? ((try? PlaceStore(index: index).pendingCount()) ?? 0) : 0
-        refreshSearchCounts(&queue)
-    }
-
-    private func refreshSearchCounts(_ q: inout QueueProgress) {
-        q.pendingSearch = (try? SearchStore(index: index).pendingCount()) ?? q.pendingSearch
-        q.pendingPhotoContent = (try? PhotoContentStore(index: index).pendingCount()) ?? q.pendingPhotoContent
-        q.pendingDocumentText = (try? DocumentTextStore(index: index).pendingCount()) ?? q.pendingDocumentText
-        q.pendingDates = (try? ImportantDateStore(index: index).pendingCount()) ?? q.pendingDates
-        q.off = config.backgroundOff
-        q.lookUpPlaces = config.lookUpPlaceNames
+        queueStep(phase: nil, waiting: queue.waitingForLowPower, reloadPhotos: false, force: true)
     }
 
     /// Fingerprints queued files, then lets the AI read queued documents, in small batches at
@@ -671,6 +706,11 @@ final class AppModel: ObservableObject {
 
             var round = 0
             while !Task.isCancelled {
+                // A full disk: every write would fail and the queue would spin. Stop with a message.
+                if DiskSpace.isLow(LibraryConfig.supportDirectory.path) {
+                    await MainActor.run { box.model?.lastMessage = DiskSpace.fullMessage(LibraryConfig.supportDirectory.path) }
+                    break
+                }
                 let power = PowerState.current
                 if power.lowPowerMode {
                     await box.model?.queueStep(phase: nil, waiting: true, reloadPhotos: false)
@@ -718,27 +758,65 @@ final class AppModel: ObservableObject {
         let phaseChanged = (phase != nil && phase != queue.phase) || waiting != queue.waitingForLowPower
         guard force || phaseChanged || reloadPhotos || Date().timeIntervalSince(lastQueueUpdate) >= 1 else { return }
         lastQueueUpdate = Date()
-        var q = queue
-        q.phase = phase ?? q.phase
-        q.waitingForLowPower = waiting
-        q.totalFiles = (try? index.count()) ?? q.totalFiles
-        q.pendingFingerprints = (try? index.pendingFingerprintCount()) ?? q.pendingFingerprints
-        q.totalDocuments = (try? index.count(kind: .document)) ?? q.totalDocuments
-        q.pendingDocuments = ((try? index.pendingAnalysisCount()) ?? 0) + ((try? index.pendingPersonMatchCount()) ?? 0)
-        q.totalPhotos = (try? index.count(kind: .photo)) ?? q.totalPhotos
-        q.pendingFaces = faceEngine == nil ? 0 : ((try? FaceStore(index: index).pendingCount()) ?? q.pendingFaces)
-        if let t = thumbnailMaker.remainingIfKnown() { q.pendingThumbnails = t.total - t.done }
-        if phase == .scoring || phase == .places || phaseChanged {
-            q.pendingScores = (try? ShotStore(index: index).pendingCount()) ?? q.pendingScores
-            q.stacksPending = ShotStore(index: index).stacksNeedRebuild
-            q.pendingPlaces = config.lookUpPlaceNames ? ((try? PlaceStore(index: index).pendingCount()) ?? q.pendingPlaces) : 0
+        guard !countingQueue || force else { return }
+        countingQueue = true
+        // The counts are database queries over every file: read in the background, shown together.
+        let index = self.index, withFaces = faceEngine != nil, places = config.lookUpPlaceNames
+        let thumbs = thumbnailMaker, prefixes = config.reviewPrefixes
+        let scores = phase == .scoring || phase == .places || phaseChanged
+        Task.detached(priority: .utility) {
+            var c = QueueProgress()
+            c.totalFiles = (try? index.count()) ?? -1
+            c.pendingFingerprints = (try? index.pendingFingerprintCount()) ?? -1
+            c.totalDocuments = (try? index.count(kind: .document)) ?? -1
+            c.pendingDocuments = ((try? index.pendingAnalysisCount()) ?? 0) + ((try? index.pendingPersonMatchCount()) ?? 0)
+            c.totalPhotos = (try? index.count(kind: .photo)) ?? -1
+            c.pendingFaces = withFaces ? ((try? FaceStore(index: index).pendingCount()) ?? -1) : 0
+            if scores {
+                c.pendingScores = (try? ShotStore(index: index).pendingCount()) ?? -1
+                c.stacksPending = ShotStore(index: index).stacksNeedRebuild
+                c.pendingPlaces = places ? ((try? PlaceStore(index: index).pendingCount()) ?? -1) : 0
+            }
+            c.pendingSearch = (try? SearchStore(index: index).pendingCount()) ?? -1
+            c.pendingPhotoContent = (try? PhotoContentStore(index: index).pendingCount()) ?? -1
+            c.pendingDocumentText = (try? DocumentTextStore(index: index).pendingCount()) ?? -1
+            let t = thumbs.remainingIfKnown()
+            let photos: [IndexedFile]? = reloadPhotos
+                ? ((try? index.files(kind: .photo)).map { all in prefixes.isEmpty ? all : all.filter { f in !prefixes.contains { f.path.hasPrefix($0) } } })
+                : nil
+            await MainActor.run {
+                self.countingQueue = false
+                var q = self.queue
+                q.phase = phase ?? q.phase
+                q.waitingForLowPower = waiting
+                func pick(_ v: Int, _ old: Int) -> Int { v < 0 ? old : v }
+                q.totalFiles = pick(c.totalFiles, q.totalFiles)
+                q.pendingFingerprints = pick(c.pendingFingerprints, q.pendingFingerprints)
+                q.totalDocuments = pick(c.totalDocuments, q.totalDocuments)
+                q.pendingDocuments = c.pendingDocuments
+                q.totalPhotos = pick(c.totalPhotos, q.totalPhotos)
+                q.pendingFaces = pick(c.pendingFaces, q.pendingFaces)
+                if let t { q.pendingThumbnails = t.total - t.done }
+                if scores {
+                    q.pendingScores = pick(c.pendingScores, q.pendingScores)
+                    q.stacksPending = c.stacksPending
+                    q.pendingPlaces = pick(c.pendingPlaces, q.pendingPlaces)
+                }
+                q.pendingSearch = pick(c.pendingSearch, q.pendingSearch)
+                q.pendingPhotoContent = pick(c.pendingPhotoContent, q.pendingPhotoContent)
+                q.pendingDocumentText = pick(c.pendingDocumentText, q.pendingDocumentText)
+                if q != self.queue { self.queue = q }  // one change notification instead of four
+                if phase == .reading && !force { self.reloadDocumentSuggestions() }
+                if phase == .faces && (q.pendingFaces == 0 || self.faceGroups.isEmpty) { self.reloadFaces() }
+                if (phase == .scoring && q.pendingScores == 0) || phase == .places { self.reloadPhotoExtras() }
+                if let photos { self.photos = photos }
+            }
         }
-        refreshSearchCounts(&q)
-        if q != queue { queue = q }  // one change notification instead of four
-        if phase == .reading && !force { reloadDocumentSuggestions() }
-        if phase == .faces && (q.pendingFaces == 0 || faceGroups.isEmpty) { reloadFaces() }
-        if (phase == .scoring && q.pendingScores == 0) || phase == .places { reloadPhotoExtras() }
-        if reloadPhotos { photos = outsideReview((try? index.files(kind: .photo)) ?? photos) }
+    }
+
+    private var countingQueue: Bool {
+        get { countingQueueFlag }
+        set { countingQueueFlag = newValue }
     }
 
     private func queueStopped() {
@@ -823,7 +901,14 @@ final class AppModel: ObservableObject {
     /// Rows for the Documents screen, built from what the background AI stored. Choices the user
     /// already made in this session are kept while new results stream in.
     func reloadDocumentSuggestions() {
-        let analyses = (try? index.analyses()) ?? [:]
+        let index = self.index
+        Task.detached(priority: .userInitiated) {
+            let analyses = (try? index.analyses()) ?? [:]
+            await MainActor.run { self.applyDocumentSuggestions(analyses) }
+        }
+    }
+
+    private func applyDocumentSuggestions(_ analyses: [String: DocumentAnalysis]) {
         let previous = Dictionary(documentSuggestions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let libraryRoot = config.documentLibraryRoot
         let topics = config.topics
@@ -920,8 +1005,18 @@ final class AppModel: ObservableObject {
         let moves = AssetGroups.expand(moves)
         guard !moves.isEmpty else { lastMessage = "Nothing to change."; return }
         let summary = PlanSummary.make(moves, libraryRoot: config.libraryPath)
-        pendingPlan = PendingPlan(title: title, summary: summary, moves: moves, label: label, newRoots: newRoots,
-                                  sizes: movePreview(moves), then: then)
+        let plan = PendingPlan(title: title, summary: summary, moves: moves, label: label, newRoots: newRoots,
+                               sizes: nil, then: then)
+        pendingPlan = plan
+        // Sizes and free space are read in the background and shown when ready.
+        let ctx = previewContext
+        Task.detached(priority: .userInitiated) {
+            let sizes = AppModel.movePreview(moves, ctx)
+            await MainActor.run {
+                guard let sizes, self.pendingPlan?.id == plan.id else { return }
+                self.pendingPlan?.sizes = sizes
+            }
+        }
     }
 
     /// Applies the plan, or only `moves` when the user unticked some folders or files in the preview.
@@ -984,9 +1079,12 @@ final class AppModel: ObservableObject {
 
     func reloadFaces() {
         guard faceEngine != nil else { return }
-        let store = FaceStore(index: index)
-        faceGroups = (try? store.groups()) ?? []
-        peopleByPhoto = (try? store.peopleByPhoto(names: personNames)) ?? [:]
+        let store = FaceStore(index: index), names = personNames
+        Task.detached(priority: .userInitiated) {
+            let groups = (try? store.groups()) ?? []
+            let people = (try? store.peopleByPhoto(names: names)) ?? [:]
+            await MainActor.run { self.faceGroups = groups; self.peopleByPhoto = people }
+        }
     }
 
     /// Names a face group: links it to an existing family member, or creates a profile with that name.
@@ -1086,11 +1184,16 @@ final class AppModel: ObservableObject {
     }
 
     func refreshBackupStatus() {
-        let engine = BackupEngine(index: index)
-        backupStatus = config.backupFolder.flatMap { try? engine.status(roots: config.sourceRoots, destRoot: $0.path) }
-        var extra: [String: BackupStatus] = [:]
-        for p in config.extraBackupFolders { extra[p] = try? engine.status(roots: config.sourceRoots, destRoot: p) }
-        extraBackupStatuses = extra
+        let engine = BackupEngine(index: index), roots = config.sourceRoots
+        let main = config.backupFolder?.path, extras = config.extraBackupFolders
+        guard main != nil || !extras.isEmpty else { backupStatus = nil; extraBackupStatuses = [:]; return }
+        // Goes through every indexed file: in the background.
+        Task.detached(priority: .utility) {
+            let status = main.flatMap { try? engine.status(roots: roots, destRoot: $0) }
+            var extra: [String: BackupStatus] = [:]
+            for p in extras { extra[p] = try? engine.status(roots: roots, destRoot: p) }
+            await MainActor.run { self.backupStatus = status; self.extraBackupStatuses = extra }
+        }
     }
 
     /// Backup destinations that can be written now (drive plugged in, folder there).
@@ -1219,4 +1322,12 @@ final class AppModel: ObservableObject {
             }
         }
     }
+}
+
+/// A stop request shared with background work.
+final class CancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.withLock { value } }
+    func set() { lock.withLock { value = true } }
 }

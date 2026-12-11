@@ -53,6 +53,7 @@ struct LibraryBaseRows: View {
             }
             ForEach(LibraryBases.Kind.allCases) { k in row(k) }
         }
+        .onAppear { model.refreshDriveFacts() }
         .confirmationDialog("Move what is already there?", isPresented: Binding(get: { change != nil }, set: { if !$0 { change = nil } }),
                             titleVisibility: .visible) {
             if let c = change {

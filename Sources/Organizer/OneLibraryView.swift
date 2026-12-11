@@ -12,6 +12,19 @@ struct OneLibraryView: View {
         let id = UUID()
         let title: String
         let plan: [OneLibrary.PlannedCopy]
+        let preview: LibraryBases.Preview
+    }
+
+    @State private var preparing = false
+
+    private func prepare(_ title: @escaping (Int) -> String, only: String? = nil) {
+        guard !preparing else { return }
+        preparing = true
+        Task {
+            let r = await model.libraryCopyPlan(only: only)
+            preparing = false
+            pending = PendingCopy(title: title(r.plan.count), plan: r.plan, preview: r.preview)
+        }
     }
 
     var body: some View {
@@ -38,11 +51,10 @@ struct OneLibraryView: View {
         .onAppear { model.measureOneLibrary(); model.refreshProtection() }
         .confirmationDialog(pending?.title ?? "", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
                             titleVisibility: .visible, presenting: pending) { p in
-            Button("Copy \(p.plan.count.formatted()) Files") { model.copyToLibrary(p.plan) }
+            Button("Copy \(p.plan.count.formatted()) Files") { model.copyToLibrary(p.plan) }.disabled(p.preview.blocked)
             Button("Cancel", role: .cancel) {}
         } message: { p in
-            let preview = model.copyPreview(p.plan)
-            Text((preview.lines + ["Each copy is checked; the originals stay where they are. History can undo it."]).joined(separator: "\n"))
+            Text((p.preview.lines + ["Each copy is checked; the originals stay where they are. History can undo it."]).joined(separator: "\n"))
         }
     }
 
@@ -141,9 +153,9 @@ struct OneLibraryView: View {
                 ForEach(places) { p in placeRow(p) }
                 if m.toCopyFiles > 0 {
                     Button("Copy Everything Missing (\(m.toCopyFiles.formatted()) files)…") {
-                        pending = PendingCopy(title: "Copy \(m.toCopyFiles.formatted()) files to the library?", plan: model.libraryCopyPlan())
+                        prepare { n in "Copy \(n.formatted()) files to the library?" }
                     }
-                    .disabled(model.activity != nil)
+                    .disabled(model.activity != nil || preparing)
                 }
             }
         }
@@ -166,9 +178,10 @@ struct OneLibraryView: View {
             Spacer()
             if p.toCopyFiles > 0 {
                 Button("Copy to Library…") {
-                    pending = PendingCopy(title: "Copy \(p.toCopyFiles.formatted()) files from \(p.place.name)?", plan: model.libraryCopyPlan(only: p.place.key))
+                    let name = p.place.name
+                    prepare({ n in "Copy \(n.formatted()) files from \(name)?" }, only: p.place.key)
                 }
-                .disabled(!plugged || model.activity != nil)
+                .disabled(!plugged || model.activity != nil || preparing)
             }
         }
         .padding(10)

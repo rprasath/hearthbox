@@ -114,7 +114,7 @@ public struct SystemVolumeProbe: VolumeProbing {
         let uuid = v.volumeUUIDString ?? "path:" + mount
         let isInternal = v.volumeIsInternal ?? (mount == "/" || mount.hasPrefix("/System/Volumes"))
         let free = max(v.volumeAvailableCapacityForImportantUsage ?? 0, Int64(v.volumeAvailableCapacity ?? 0))
-        let physical = isInternal ? "mac:" + macID : (Self.physicalDiskID(mountPath: mount) ?? "volume:" + uuid)
+        let physical = isInternal ? "mac:" + macID : (Self.physicalDiskID(mountPath: mount, volumeUUID: uuid) ?? "volume:" + uuid)
         return VolumeFacts(volumeUUID: isInternal ? "mac:" + macID : uuid, name: isInternal ? "This Mac" : (v.volumeName ?? (mount as NSString).lastPathComponent),
                            mountPath: isInternal ? "/" : mount, physicalID: physical, capacity: Int64(v.volumeTotalCapacity ?? 0),
                            free: free, isInternal: isInternal)
@@ -127,6 +127,7 @@ public struct SystemVolumeProbe: VolumeProbing {
 
     /// SMART status of the disk under a mounted volume: "Verified", "Failing", "Not Supported" (nil if unknown).
     public static func smartStatus(mountPath: String) -> String? {
+        ProcessGuard.willRun("diskutil")
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/diskutil")
         p.arguments = ["info", "-plist", mountPath]
@@ -139,7 +140,21 @@ public struct SystemVolumeProbe: VolumeProbing {
 
     /// The physical disk under a mounted volume: an APFS volume's container is followed to its
     /// physical store, then the whole disk's serial number (or model and size) names it.
-    public static func physicalDiskID(mountPath: String) -> String? {
+    /// Asked once per mounted volume (until it is unplugged), one at a time.
+    static let physicalLock = NSLock()
+    nonisolated(unsafe) static var physicalCache: [String: String] = [:]
+
+    /// `volumeUUID` keys the cache, so another drive later mounted under the same name is read afresh.
+    public static func physicalDiskID(mountPath: String, volumeUUID: String? = nil) -> String? {
+        physicalLock.lock(); defer { physicalLock.unlock() }
+        let key = mountPath + "|" + (volumeUUID ?? "")
+        if volumeUUID != nil, let c = physicalCache[key] { return c }
+        let id = readPhysicalDiskID(mountPath: mountPath)
+        if let id, volumeUUID != nil { physicalCache[key] = id }
+        return id
+    }
+
+    static func readPhysicalDiskID(mountPath: String) -> String? {
         guard let session = DASessionCreate(kCFAllocatorDefault),
               let disk = DADiskCreateFromVolumePath(kCFAllocatorDefault, session, URL(fileURLWithPath: mountPath) as CFURL),
               let bsd = DADiskGetBSDName(disk).map({ String(cString: $0) }) else { return nil }
@@ -167,20 +182,32 @@ public struct SystemVolumeProbe: VolumeProbing {
         return "disk:\(model)|\(size)|" + (mediaUUID.isEmpty ? wholeBSD : mediaUUID)
     }
 
+    /// The partition under an APFS volume (its container's physical store), from the I/O Registry:
+    /// no subprocess, so it is safe anywhere (a `diskutil` run waited on inside a screen update
+    /// crashed 1.1.0).
     static func apfsPhysicalStore(_ bsd: String) -> String? {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/sbin/diskutil")
-        p.arguments = ["info", "-plist", bsd]
-        let out = Pipe()
-        p.standardOutput = out
-        p.standardError = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return nil }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        guard let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              let stores = plist["APFSPhysicalStores"] as? [[String: Any]],
-              let first = stores.first?["APFSPhysicalStore"] as? String else { return nil }
-        return first
+        guard let match = IOBSDNameMatching(kIOMainPortDefault, 0, bsd) else { return nil }
+        let media = IOServiceGetMatchingService(kIOMainPortDefault, match)
+        guard media != 0 else { return nil }
+        defer { IOObjectRelease(media) }
+        var entry = media
+        IOObjectRetain(entry)
+        // Up the service plane: the first IOMedia that is not APFS's own (synthesized) media.
+        for _ in 0..<16 {
+            var parent: io_registry_entry_t = 0
+            guard IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent) == KERN_SUCCESS else { break }
+            IOObjectRelease(entry)
+            entry = parent
+            if IOObjectConformsTo(entry, "IOMedia") != 0 && IOObjectConformsTo(entry, "AppleAPFSMedia") == 0
+                && IOObjectConformsTo(entry, "AppleAPFSVolume") == 0,
+               let name = IORegistryEntryCreateCFProperty(entry, "BSD Name" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String,
+               name != bsd {
+                IOObjectRelease(entry)
+                return name
+            }
+        }
+        IOObjectRelease(entry)
+        return nil
     }
 }
 
@@ -271,5 +298,18 @@ public struct FakeVolumeProbe: VolumeProbing {
             }
         }
         return n
+    }
+}
+
+/// Subprocesses (diskutil, unzip) are waited on, so they must never run on the main thread: a
+/// nested run loop inside a screen update crashed 1.1.0. Counted for tests; asserted in debug builds.
+public enum ProcessGuard {
+    static let lock = NSLock()
+    nonisolated(unsafe) static var count = 0
+    public static var runs: Int { lock.withLock { count } }
+
+    public static func willRun(_ name: String) {
+        lock.withLock { count += 1 }
+        assert(!Thread.isMainThread, "\(name) must not run on the main thread")
     }
 }

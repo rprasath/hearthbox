@@ -5,7 +5,7 @@ import SwiftUI
 extension AppModel {
     /// Records which drive each library and backup folder is on, then counts copies per file.
     func refreshProtection() {
-        findForeignPoolDrives()
+        refreshDriveFacts()
         migrateBackupFoldersToPoolOnce()
         reloadPool()
         let index = self.index
@@ -278,7 +278,7 @@ extension AppModel {
     var poolCandidates: [VolumeFacts] {
         let inPool = Set(poolMembers.map(\.driveID))
         let libraryPhysical = Set(drives.filter { $0.role == .library || $0.role == .source }.map(\.physicalID))
-        return SystemVolumeProbe().mounted().filter { !inPool.contains($0.volumeUUID) && !libraryPhysical.contains($0.physicalID) }
+        return mountedDrives.filter { !inPool.contains($0.volumeUUID) && !libraryPhysical.contains($0.physicalID) }
     }
 
     var libraryPhysicalIDs: Set<String> { Set(drives.filter { $0.role == .library || $0.role == .source }.map(\.physicalID)) }

@@ -92,6 +92,7 @@ public enum DocumentTextExtractor {
 
     /// One member of a zip archive, using the system's unzip (read-only; nothing is written).
     static func unzip(_ url: URL, member: String) -> Data? {
+        ProcessGuard.willRun("unzip")
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
         p.arguments = ["-p", "-qq", url.path, member]

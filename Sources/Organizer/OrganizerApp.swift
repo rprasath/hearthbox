@@ -9,6 +9,7 @@ struct OrganizerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     init() {
+        MainThreadWatchdog.startIfEnabled()
         Self.carryOverViewSettings()
         // Needed when launched with `swift run` so the window comes to the front.
         NSApplication.shared.setActivationPolicy(.regular)
@@ -151,6 +152,7 @@ struct MainView: View {
                     HStack(spacing: 8) {
                         if let p = model.activityProgress { ProgressView(value: p).frame(width: 80) } else { ProgressView().controlSize(.small) }
                         Text(a).font(.callout).foregroundStyle(.secondary)
+                        if let c = model.scanCancel { Button("Stop") { c.set() }.help("Stop scanning; what was found so far is kept") }
                     }
                 } else if let q = model.queue.label(paused: model.config.backgroundPaused) {
                     HStack(spacing: 8) {

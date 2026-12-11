@@ -40,17 +40,25 @@ extension AppModel {
         }
     }
 
-    /// The copies "Copy to the library" would make (all places, or one drive in the wizard).
-    func libraryCopyPlan(only placeKey: String? = nil) -> [OneLibrary.PlannedCopy] {
-        guard let photoRoot = config.photoLibraryRoot, let docRoot = config.documentLibraryRoot, let library = config.libraryRoots.first else { return [] }
-        let files = (try? index.files()) ?? []
-        return OneLibrary.plan(files, libraryRoot: library, photoRoot: photoRoot, documentRoot: docRoot, videoRoot: config.videoLibraryRoot,
-                               libraryRoots: config.libraryRoots, layout: config.photoLayout,
-                               eventGapHours: config.eventGapHours, analyses: documentFolders(), home: homePath, only: placeKey)
+    /// The copies "Copy to the library" would make (all places, or one drive in the wizard), and
+    /// what they take: worked out in the background (it reads the whole index and each file's size).
+    func libraryCopyPlan(only placeKey: String? = nil) async -> (plan: [OneLibrary.PlannedCopy], preview: LibraryBases.Preview) {
+        guard let photoRoot = config.photoLibraryRoot, let docRoot = config.documentLibraryRoot, let library = config.libraryRoots.first else {
+            return ([], LibraryBases.Preview())
+        }
+        let index = self.index, videoRoot = config.videoLibraryRoot, roots = config.libraryRoots, layout = config.photoLayout
+        let gap = config.eventGapHours, home = homePath, ctx = previewContext
+        return await Task.detached(priority: .userInitiated) {
+            let files = (try? index.files()) ?? []
+            let plan = OneLibrary.plan(files, libraryRoot: library, photoRoot: photoRoot, documentRoot: docRoot, videoRoot: videoRoot,
+                                       libraryRoots: roots, layout: layout, eventGapHours: gap,
+                                       analyses: AppModel.documentFolders(index: index), home: home, only: placeKey)
+            return (plan, AppModel.copyPreview(plan, ctx))
+        }.value
     }
 
     /// Topic and family member of each analyzed document, for its library folder.
-    func documentFolders() -> [String: (topic: String, person: String?)] {
+    nonisolated static func documentFolders(index: FileIndex) -> [String: (topic: String, person: String?)] {
         var out: [String: (topic: String, person: String?)] = [:]
         let rows = (try? index.db.query("SELECT a.path, a.topic, p.name FROM doc_analysis a LEFT JOIN people p ON p.id = a.person_id")) ?? []
         for r in rows { if let path = r.string("path"), let t = r.string("topic") { out[path] = (t, r.string("name")) } }
@@ -65,14 +73,22 @@ extension AppModel {
         let label = "Copied \(n.formatted()) file\(n == 1 ? "" : "s") to the library"
         activity = "Copying to the library…"
         Task.detached(priority: .userInitiated) {
-            let rep = try? OneLibrary.copy(plan, index: index, label: label, progress: { i, total in
-                if i % 25 == 0 { Task { @MainActor in self.activity = "Copying to the library: \(i.formatted()) of \(total.formatted())" } }
-            })
+            var last = Date.distantPast
+            let result = Result { try OneLibrary.copy(plan, index: index, label: label, progress: { i, total in
+                guard Date().timeIntervalSince(last) >= 0.25 else { return }
+                last = Date()
+                Task { @MainActor in self.activity = "Copying to the library: \(i.formatted()) of \(total.formatted())" }
+            }) }
             await MainActor.run {
                 self.activity = nil
-                if let rep {
+                switch result {
+                case .success(let rep):
                     let failed = rep.failed.isEmpty ? "" : " \(rep.failed.count) could not be copied."
-                    self.lastMessage = "\(rep.copied.formatted()) files copied to the library (\(ByteCountFormatter.string(fromByteCount: rep.bytes, countStyle: .file))).\(failed) The originals are untouched; History can undo it."
+                    let stopped = rep.stopped.map { " Stopped: " + $0 } ?? ""
+                    self.lastMessage = "\(rep.copied.formatted()) files copied to the library (\(ByteCountFormatter.string(fromByteCount: rep.bytes, countStyle: .file))).\(failed)\(stopped) The originals are untouched; History can undo it."
+                case .failure(let e):
+                    self.lastMessage = isDiskFullError(e) ? "Copying stopped: the disk with Hearthbox's index is full. Free some space, then try again."
+                                                          : "Copying stopped: \(e.localizedDescription)"
                 }
                 // The new copies are indexed and then copied to the pool, after which their folders become Safe to clear.
                 self.scanAll()

@@ -8,18 +8,23 @@ extension AppModel {
     var library: [IndexedFile] { photos + videos }
 
     func reloadPhotoExtras() {
-        favourites = (try? index.favourites()) ?? []
-        shotScores = (try? ShotStore(index: index).scores(features: false)) ?? [:]
-        let s = (try? ShotStore(index: index).stacks()) ?? [:]
-        stacks = s
-        var of: [String: String] = [:]
-        for (id, paths) in s { for p in paths { of[p] = id } }
-        stackOfPath = of
-        stackChoices = (try? ShotStore(index: index).keepChoices()) ?? [:]
-        familyMarks = (try? FaceStore(index: index).familyMarks()) ?? FamilyMarks()
-        placeNames = (try? PlaceStore(index: index).names()) ?? [:]
-        albums = (try? index.albums()) ?? []
-        durations = (try? index.durations()) ?? [:]
+        let index = self.index
+        Task.detached(priority: .userInitiated) {
+            let e = PhotoExtras.load(index)
+            await MainActor.run { self.apply(e) }
+        }
+    }
+
+    func apply(_ e: PhotoExtras) {
+        favourites = e.favourites
+        shotScores = e.shotScores
+        stacks = e.stacks
+        stackOfPath = e.stackOfPath
+        stackChoices = e.stackChoices
+        familyMarks = e.familyMarks
+        placeNames = e.placeNames
+        albums = e.albums
+        durations = e.durations
     }
 
     func placeName(_ f: IndexedFile) -> String? { PlaceStore.place(of: f, names: placeNames) }
@@ -235,5 +240,32 @@ extension AppModel {
         saveConfig()
         refreshQueueCounts()
         if on { startBackgroundWork() }
+    }
+}
+
+/// What the photo screens show besides the files, read together in the background.
+struct PhotoExtras: @unchecked Sendable {
+    var favourites: Set<String> = []
+    var shotScores: [String: ShotAnalysis] = [:]
+    var stacks: [String: [String]] = [:]
+    var stackOfPath: [String: String] = [:]
+    var stackChoices: [String: Bool] = [:]
+    var familyMarks = FamilyMarks()
+    var placeNames: [String: String] = [:]
+    var albums: [FileIndex.Album] = []
+    var durations: [String: Double] = [:]
+
+    static func load(_ index: FileIndex) -> PhotoExtras {
+        var e = PhotoExtras()
+        e.favourites = (try? index.favourites()) ?? []
+        e.shotScores = (try? ShotStore(index: index).scores(features: false)) ?? [:]
+        e.stacks = (try? ShotStore(index: index).stacks()) ?? [:]
+        for (id, paths) in e.stacks { for p in paths { e.stackOfPath[p] = id } }
+        e.stackChoices = (try? ShotStore(index: index).keepChoices()) ?? [:]
+        e.familyMarks = (try? FaceStore(index: index).familyMarks()) ?? FamilyMarks()
+        e.placeNames = (try? PlaceStore(index: index).names()) ?? [:]
+        e.albums = (try? index.albums()) ?? []
+        e.durations = (try? index.durations()) ?? [:]
+        return e
     }
 }

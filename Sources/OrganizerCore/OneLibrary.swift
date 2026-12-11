@@ -162,12 +162,15 @@ public enum OneLibrary {
         public var bytes: Int64 = 0
         public var failed: [String] = []
         public var copiedPaths: [String] = []
+        /// Set when copying stopped because a drive was full: "Photos SSD is full. …".
+        public var stopped: String?
     }
 
     /// Copies into the library: each to a temporary name, checked against its fingerprint, then
     /// renamed into place. Journaled (op 'copy'): Undo puts the copies in the Trash; the originals are untouched.
     public static func copy(_ plan: [PlannedCopy], index: FileIndex, label: String,
-                            progress: ((Int, Int) -> Void)? = nil, isCancelled: () -> Bool = { false }) throws -> CopyReport {
+                            progress: ((Int, Int) -> Void)? = nil, isCancelled: () -> Bool = { false },
+                            free: (String) -> Int64? = DiskSpace.free) throws -> CopyReport {
         var rep = CopyReport(batch: UUID().uuidString)
         let fm = FileManager.default
         try index.db.execute("INSERT OR REPLACE INTO batches (batch, label, at) VALUES (?,?,?)", [rep.batch, label, Date()])
@@ -175,6 +178,12 @@ public enum OneLibrary {
             if isCancelled() { break }
             progress?(i + 1, plan.count)
             guard fm.fileExists(atPath: c.from), !fm.fileExists(atPath: c.to) else { rep.failed.append(c.from); continue }
+            // Room for this file plus a margin on the library drive; otherwise stop, nothing half-written.
+            let size = Int64((try? fm.attributesOfItem(atPath: c.from)[.size] as? NSNumber)??.int64Value ?? 0)
+            if let f = free(c.to), f < size + DiskSpace.minimumFree {
+                rep.stopped = DiskSpace.fullMessage(c.to)
+                break
+            }
             try index.db.execute("INSERT INTO moves (batch, from_path, to_path, at, status, op) VALUES (?,?,?,?, 'pending', 'copy')",
                                  [rep.batch, c.from, c.to, Date()])
             do {
@@ -192,7 +201,12 @@ public enum OneLibrary {
                 rep.bytes += Int64((try? fm.attributesOfItem(atPath: c.to)[.size] as? NSNumber)??.int64Value ?? 0)
                 rep.copiedPaths.append(c.to)
             } catch {
+                try? fm.removeItem(atPath: c.to + ".organizer-partial")
                 try index.db.execute("DELETE FROM moves WHERE batch=? AND to_path=? AND status='pending'", [rep.batch, c.to])
+                if isDiskFullError(error) {
+                    rep.stopped = DiskSpace.fullMessage(c.to)
+                    break
+                }
                 rep.failed.append(c.from)
             }
         }

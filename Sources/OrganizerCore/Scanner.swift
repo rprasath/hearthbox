@@ -8,6 +8,8 @@ public struct ScanResult: Sendable, Equatable {
     public var failed = 0
     /// Files whose content is only in iCloud: indexed from name, size and dates, never opened.
     public var inCloud = 0
+    /// Why the scan stopped early ("The disk with Hearthbox's index is full"), if it did.
+    public var stopped: String?
     public var total: Int { added + changed + unchanged }
     public init() {}
 }
@@ -88,7 +90,7 @@ public struct Scanner: Sendable {
         let scanStart = Date()
         var result = ScanResult()
         guard walk(root, rootPath: rootPath, scanStart: scanStart, result: &result, progress: progress,
-                   isCancelled: isCancelled) else { return result }
+                   isCancelled: isCancelled), result.stopped == nil else { return result }
         result.removed = try index.removeUnseen(root: rootPath, before: scanStart)
         try ScanUnits.removeUnseen(root: rootPath, before: scanStart, index: index)
         return result
@@ -166,8 +168,14 @@ public struct Scanner: Sendable {
             errorHandler: { _, _ in true }) else { return true }
 
         var seen = 0
+        // Writes go to the index in batches (one transaction each, a few hundred files or half a
+        // second): much faster on big drives, and the index is only locked while writing.
+        let buffer = WriteBuffer(index: index)
+        var lastProgress = Date.distantPast
+        defer { if result.stopped == nil { do { try buffer.flush() } catch { result.stopped = Self.stopReason(error) } } }
         for case let url as URL in walker {
             if isCancelled?() == true { return false }
+            if result.stopped != nil { return true }
             guard var values = try? url.resourceValues(forKeys: Set(keys)) else { continue }
             // A Pages, Keynote or Numbers document saved as a package (a folder Finder shows as one
             // file) is one document, not a folder to skip.
@@ -193,10 +201,15 @@ public struct Scanner: Sendable {
                 continue
             }
             guard values.isRegularFile == true || packageStats != nil, values.isHidden != true else { continue }
-            if record(url, values: values, packageStats: packageStats, rootPath: rootPath, scanStart: scanStart, result: &result) {
+            if record(url, values: values, packageStats: packageStats, rootPath: rootPath, scanStart: scanStart, result: &result, buffer: buffer) {
                 seen += 1
-                if seen % 200 == 0 { progress?(ScanProgress(root: rootPath, filesSeen: seen, currentFile: url.lastPathComponent)) }
+                // At most four progress updates a second: each one redraws the window.
+                if seen % 50 == 0, Date().timeIntervalSince(lastProgress) >= 0.25 {
+                    lastProgress = Date()
+                    progress?(ScanProgress(root: rootPath, filesSeen: seen, currentFile: url.lastPathComponent))
+                }
             }
+            do { try buffer.flushIfDue() } catch { result.stopped = Self.stopReason(error); return true }
         }
         progress?(ScanProgress(root: rootPath, filesSeen: seen, currentFile: ""))
         return true
@@ -205,7 +218,10 @@ public struct Scanner: Sendable {
     /// Adds, updates or marks as seen one file. False when the file is not one the index keeps.
     @discardableResult
     private func record(_ url: URL, values: URLResourceValues, packageStats: (size: Int64, modified: Date)?,
-                        rootPath: String, scanStart: Date, result: inout ScanResult) -> Bool {
+                        rootPath: String, scanStart: Date, result: inout ScanResult, buffer: WriteBuffer? = nil) -> Bool {
+        let write: (@escaping (FileIndex) throws -> Void) throws -> Void = { op in
+            if let buffer { buffer.add(op) } else { try op(index) }
+        }
         let kind = FileKind(fileExtension: url.pathExtension)
         guard kinds.contains(kind) else { return false }
         let size = packageStats?.size ?? Int64(values.fileSize ?? 0)
@@ -220,14 +236,13 @@ public struct Scanner: Sendable {
             let existing = try index.file(at: path)
             if let existing, existing.size == size, abs(existing.modified.timeIntervalSince(modified)) < 1 {
                 if existing.inCloud == cloud {
-                    try index.markSeen(path: path, at: scanStart)
+                    try write { try $0.markSeen(path: path, at: scanStart) }
                     result.unchanged += 1
                     return true
                 }
                 if cloud {
                     // Same file, its content just left the Mac: keep its fingerprint and metadata.
-                    try index.setCloud(true, path: path)
-                    try index.markSeen(path: path, at: scanStart)
+                    try write { try $0.setCloud(true, path: path); try $0.markSeen(path: path, at: scanStart) }
                     result.unchanged += 1
                     return true
                 }
@@ -254,8 +269,8 @@ public struct Scanner: Sendable {
                 file.longitude = m.longitude
                 file.cameraModel = m.cameraModel
             }
-            try index.upsert(file, seen: scanStart)
-            if existing != nil { try index.markAnalysisStale(path: path) }
+            let stale = existing != nil, f = file
+            try write { try $0.upsert(f, seen: scanStart); if stale { try $0.markAnalysisStale(path: path) } }
             if existing == nil { result.added += 1 } else { result.changed += 1 }
         } catch {
             result.failed += 1
@@ -298,5 +313,38 @@ public struct Fingerprinter: Sendable {
     /// Runs the queue until it is empty. Used by tests and command-line tools.
     public func fingerprintAll(batchSize: Int = 100) throws {
         while try fingerprintQueued(limit: batchSize) > 0 {}
+    }
+}
+
+extension Scanner {
+    static func stopReason(_ error: Error) -> String {
+        isDiskFullError(error) ? "The disk with Hearthbox's index is full. Free some space, then scan again."
+                               : "The index could not be written (\(error.localizedDescription))."
+    }
+}
+
+/// Index writes gathered during a scan and done together in one transaction.
+final class WriteBuffer {
+    let index: FileIndex
+    private var ops: [(FileIndex) throws -> Void] = []
+    private var since = Date()
+    static let maxOps = 500
+    static let maxSeconds = 0.5
+
+    init(index: FileIndex) { self.index = index }
+
+    func add(_ op: @escaping (FileIndex) throws -> Void) { ops.append(op) }
+
+    func flushIfDue() throws {
+        if ops.count >= Self.maxOps || (!ops.isEmpty && Date().timeIntervalSince(since) >= Self.maxSeconds) { try flush() }
+    }
+
+    func flush() throws {
+        since = Date()
+        guard !ops.isEmpty else { return }
+        let batch = ops
+        ops = []
+        let index = self.index
+        try index.db.transaction { for op in batch { try op(index) } }
     }
 }
