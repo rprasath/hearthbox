@@ -1,0 +1,267 @@
+import SwiftUI
+import OrganizerCore
+
+/// One library: measure what is where, copy one best copy of everything into the library drive by
+/// drive, and clear old folders only once their files have two checked copies.
+struct OneLibraryView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var pending: PendingCopy?
+    @State private var chosen = Set<String>()
+
+    struct PendingCopy: Identifiable {
+        let id = UUID()
+        let title: String
+        let plan: [OneLibrary.PlannedCopy]
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                Text("Gather one best copy of every photo and document into one library, keep a second copy in the backup pool, then clear the old copies. Hearthbox only copies; nothing leaves its place until you clear it, and cleared files wait in Review for 30 days.")
+                    .foregroundStyle(.secondary)
+                if model.otherMacs.isEmpty == false { otherMacsBanner }
+                if model.config.libraryPath == nil {
+                    chooseLibrary
+                } else {
+                    measureSection
+                    wizard
+                    safeToClearSection
+                }
+                TwoMacsSection()
+            }
+            .padding(24)
+            .frame(maxWidth: 860, alignment: .leading)
+        }
+        .navigationTitle("One library")
+        .onAppear { model.measureOneLibrary(); model.refreshProtection() }
+        .confirmationDialog(pending?.title ?? "", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+                            titleVisibility: .visible, presenting: pending) { p in
+            Button("Copy \(p.plan.count.formatted()) Files") { model.copyToLibrary(p.plan) }
+            Button("Cancel", role: .cancel) {}
+        } message: { p in
+            Text("\(bytes(p.plan.reduce(Int64(0)) { $0 + size(of: $1.from) })) into \(model.config.libraryPath ?? ""). Each copy is checked; the originals stay where they are. History can undo it.")
+        }
+    }
+
+    private func bytes(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
+    private func size(of path: String) -> Int64 { Int64((try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)??.int64Value ?? 0) }
+
+    private var otherMacsBanner: some View {
+        Label("\(model.otherMacs.map(\.name).joined(separator: ", ")) is working on these folders now, so automatic rules only suggest until it is done.",
+              systemImage: "laptopcomputer.and.arrow.down")
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.12)))
+    }
+
+    private var chooseLibrary: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("1. Choose where the library lives").font(.headline)
+            Text("A folder on the Mac that stays at home (a Mac mini or iMac), or on a drive that stays connected to it. Photos go in by year and event, documents by person and topic.")
+                .foregroundStyle(.secondary)
+            Button("Choose Library Folder…") { model.chooseLibraryFolder() }
+        }
+    }
+
+    // MARK: Measure
+
+    @ViewBuilder private var measureSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("What you have").font(.headline)
+                Spacer()
+                if model.measuring { ProgressView().controlSize(.small) }
+                Button("Measure Again") { model.measureOneLibrary() }.disabled(model.measuring)
+            }
+            if let m = model.oneLibraryMeasure {
+                Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 6) {
+                    GridRow {
+                        Text("Place").bold(); Text("Files").bold(); Text("Size").bold()
+                        Text("Only here").bold(); Text("Also elsewhere").bold()
+                    }
+                    Divider().gridCellUnsizedAxes(.horizontal)
+                    ForEach(m.places) { p in
+                        GridRow {
+                            Label(p.place.name, systemImage: icon(p.place.kind))
+                            Text(p.files.formatted()).monospacedDigit()
+                            Text(bytes(p.bytes)).monospacedDigit()
+                            Text(bytes(p.uniqueBytes)).monospacedDigit()
+                            Text(bytes(p.copyBytes)).monospacedDigit().foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Text("Counted once, you have \(m.uniqueFiles.formatted()) different files, \(bytes(m.uniqueBytes)). \(m.toCopyFiles.formatted()) of them (\(bytes(m.toCopyBytes))) are not in the library yet.")
+                capacity(m)
+            } else {
+                Text("Measuring…").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private func capacity(_ m: OneLibrary.Measure) -> some View {
+        if m.libraryShortBytes > 0 {
+            Label("The library's disk has \(bytes(m.libraryFree)) free: \(bytes(m.libraryShortBytes)) short. Free up space or choose a bigger drive for the library.",
+                  systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+        } else {
+            Label("The library's disk has room (\(bytes(m.libraryFree)) free).", systemImage: "checkmark.circle").foregroundStyle(.green)
+        }
+        if model.poolMembers.isEmpty {
+            Label("No backup pool yet: add a drive under Protection so everything gets its second copy (needs about \(bytes(m.uniqueBytes))).",
+                  systemImage: "externaldrive.badge.plus").foregroundStyle(.orange)
+        } else if m.poolShortBytes > 0 {
+            Label("The backup pool holds about \(bytes(m.poolUsable)): \(bytes(m.poolShortBytes)) short of a second copy of everything. Add a drive under Protection.",
+                  systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+        } else {
+            Label("The backup pool has room for a second copy of everything.", systemImage: "checkmark.circle").foregroundStyle(.green)
+        }
+    }
+
+    private func icon(_ k: OneLibrary.Place.Kind) -> String {
+        switch k {
+        case .library: "square.stack.3d.up"
+        case .mac: "desktopcomputer"
+        case .iCloud: "icloud"
+        case .drive: "externaldrive"
+        }
+    }
+
+    // MARK: Drive by drive
+
+    @ViewBuilder private var wizard: some View {
+        if let m = model.oneLibraryMeasure {
+            let places = m.places.filter { $0.place.kind != .library }
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Drive by drive").font(.headline)
+                Text("Plug in one old drive at a time. For each: copy what the library is missing, let the pool make its second copy, then clear it.")
+                    .foregroundStyle(.secondary)
+                ForEach(places) { p in placeRow(p) }
+                if m.toCopyFiles > 0 {
+                    Button("Copy Everything Missing (\(m.toCopyFiles.formatted()) files)…") {
+                        pending = PendingCopy(title: "Copy \(m.toCopyFiles.formatted()) files to the library?", plan: model.libraryCopyPlan())
+                    }
+                    .disabled(model.activity != nil)
+                }
+            }
+        }
+    }
+
+    private func placeRow(_ p: OneLibrary.PlaceMeasure) -> some View {
+        let clear = model.safeToClear.filter { OneLibrary.place(of: $0.folder, libraryRoot: model.config.libraryPath, home: model.homePath).key == p.place.key }
+        let plugged = p.place.kind != .drive || FileManager.default.fileExists(atPath: "/Volumes/" + p.place.name)
+        return HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon(p.place.kind)).font(.title2).frame(width: 30)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(p.place.name).bold()
+                step(1, done: p.toCopyFiles == 0,
+                     p.toCopyFiles == 0 ? "Everything here is in the library" : "\(p.toCopyFiles.formatted()) files (\(bytes(p.toCopyBytes))) to copy to the library")
+                step(2, done: p.toCopyFiles == 0 && !model.poolMembers.isEmpty && (model.poolStatus?.waitingFiles ?? 0) == 0,
+                     model.poolMembers.isEmpty ? "Second copy: add a pool drive under Protection" : "Second copy in the backup pool")
+                step(3, done: false, clear.isEmpty ? "Safe to clear: not yet" : "Safe to clear: \(clear.count) folder\(clear.count == 1 ? "" : "s"), \(bytes(clear.reduce(0) { $0 + $1.bytes }))")
+                if !plugged { Text("Not plugged in").font(.caption).foregroundStyle(.orange) }
+            }
+            Spacer()
+            if p.toCopyFiles > 0 {
+                Button("Copy to Library…") {
+                    pending = PendingCopy(title: "Copy \(p.toCopyFiles.formatted()) files from \(p.place.name)?", plan: model.libraryCopyPlan(only: p.place.key))
+                }
+                .disabled(!plugged || model.activity != nil)
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.06)))
+    }
+
+    private func step(_ n: Int, done: Bool, _ text: String) -> some View {
+        Label(text, systemImage: done ? "checkmark.circle.fill" : "\(n).circle")
+            .foregroundStyle(done ? Color.green : Color.primary)
+            .font(.callout)
+    }
+
+    // MARK: Safe to clear
+
+    @ViewBuilder private var safeToClearSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Safe to clear").font(.headline)
+            if model.safeToClear.isEmpty {
+                Text("Folders appear here when every file in them is in the library and has a checked copy in the backup pool.")
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Every file in these folders is in the library and in the backup pool. Moving them to Review frees the space; they stay in Review for 30 days.")
+                    .foregroundStyle(.secondary)
+                ForEach(model.safeToClear) { c in
+                    Toggle(isOn: Binding(get: { chosen.contains(c.folder) }, set: { if $0 { chosen.insert(c.folder) } else { chosen.remove(c.folder) } })) {
+                        HStack {
+                            Text(c.folder).lineLimit(1).truncationMode(.middle)
+                            Spacer()
+                            Text("\(c.files.count.formatted()) files, \(bytes(c.bytes))").foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
+                }
+                Button("Move \(chosen.count) Folder\(chosen.count == 1 ? "" : "s") to Review…") {
+                    model.clearToReview(model.safeToClear.filter { chosen.contains($0.folder) })
+                    chosen = []
+                }
+                .disabled(chosen.isEmpty || model.activity != nil)
+            }
+        }
+    }
+}
+
+/// Home Mac or companion: a MacBook sends new photos and documents to the home Mac's shared Inbox.
+struct TwoMacsSection: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Two Macs").font(.headline)
+            Picker("This Mac is", selection: Binding(get: { model.config.homeMac.role }, set: { model.setMacRole($0) })) {
+                Text("My only Mac").tag(MacRole?.none)
+                Text("The home Mac (keeps the library)").tag(MacRole?.some(.home))
+                Text("A companion (sends new files home)").tag(MacRole?.some(.companion))
+            }
+            .pickerStyle(.radioGroup)
+            switch model.config.homeMac.role {
+            case .home?: home
+            case .companion?: companion
+            case nil: EmptyView()
+            }
+        }
+    }
+
+    private var inboxLine: some View {
+        HStack {
+            if let p = model.config.homeMac.inboxPath {
+                Label(p, systemImage: model.reachableInbox == nil ? "externaldrive.badge.xmark" : "tray.and.arrow.down")
+                    .foregroundStyle(model.reachableInbox == nil ? Color.orange : Color.primary)
+                    .lineLimit(1).truncationMode(.middle)
+                if model.reachableInbox == nil { Text("not connected").foregroundStyle(.orange) }
+            }
+            Button(model.config.homeMac.inboxPath == nil ? "Choose Inbox…" : "Change…") { model.chooseInbox() }
+        }
+    }
+
+    private var home: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("1. Choose (or create) an Inbox folder here. What arrives in it is filed by your Automations rules.")
+            inboxLine
+            Text("2. Share it: open File Sharing, turn it on, click + under Shared Folders and add the Inbox. Hearthbox does not change sharing for you.")
+            Button("Open File Sharing Settings") { model.openFileSharingSettings() }
+            Text("3. On the MacBook, choose \"A companion\" and pick this Inbox from Finder's Network section.")
+        }
+        .font(.callout)
+    }
+
+    private var companion: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Connect to the home Mac in Finder (Network), then choose its shared Inbox. New photos, videos and documents are copied there about once an hour while it is connected, each checked; they stay on this Mac too.")
+                .font(.callout).foregroundStyle(.secondary)
+            inboxLine
+            Button("Send New Files Now") { model.sendHomeNow() }
+                .disabled(model.reachableInbox == nil || model.activity != nil)
+            Toggle("Keep only the last 12 months on this Mac", isOn: .constant(false))
+                .disabled(true)
+            Text("Coming later: older files will be removed from this Mac only once the home Mac confirms they are in its library with a second copy in its pool.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}

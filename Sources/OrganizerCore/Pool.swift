@@ -73,6 +73,8 @@ public struct PoolSettings: Codable, Equatable, Sendable {
     public var rebalanceAt = 0.85
     /// Every copy is re-read about once a month (in daily slices).
     public var checkEveryDays = 30.0
+    /// Copies for "Back up every file in my folders" and code projects (when those options are on).
+    public var otherFilesCopies = 2
     /// Copies of files you deleted stay this long before their space is reused.
     public var retentionDays = 30.0
     /// A drive not seen for this long is shown as lost (it can then be replaced).
@@ -92,6 +94,9 @@ public struct PoolStatus: Equatable, Sendable {
     public var shortFiles = 0
     public var shortBytes: Int64 = 0
     public var precious = 0
+    /// Other files ("Back up every file" and code projects), from the last pass over them.
+    public var otherFiles = 0
+    public var otherFilesOneCopy = 0
     public init() {}
 }
 
@@ -180,7 +185,11 @@ public struct PoolEngine: Sendable {
     public var rootPhysical: [String: String]
     /// Other copies Protection knows (backup folders not in the pool): dest_root → physical.
     public var otherCopyPhysical: [String: String]
-    public var now: () -> Date
+    public var now: @Sendable () -> Date
+    /// The 0.4 options, now in the pool: every other file in the folders, and code projects (no build output).
+    public var allFiles = false
+    public var codeProjects = false
+    public var excludedPaths: Set<String> = []
 
     public init(index: FileIndex, probe: VolumeProbing, roots: [String], rootPhysical: [String: String],
                 otherCopyPhysical: [String: String] = [:], settings: PoolSettings = PoolSettings(), now: @escaping @Sendable () -> Date = Date.init) {
@@ -293,6 +302,19 @@ public struct PoolEngine: Sendable {
         return out
     }
 
+    /// Checked pool copies per content, by separate physical drive (the library is not counted; pool
+    /// drives are never on the library's disk). With the library copy, 1 here makes the two copies
+    /// "Safe to clear" needs.
+    public func verifiedPoolCopies() throws -> [String: Int] {
+        let members = try PoolStore.members(index: index).filter(\.counts)
+        let byRoot = Dictionary(members.map { ($0.lastRoot, $0.physicalID) }, uniquingKeysWith: { a, _ in a })
+        var out: [String: Set<String>] = [:]
+        for c in try copies(members) where c.verifiedAt != nil {
+            if let p = byRoot[c.destRoot] { out[c.sha, default: []].insert(p) }
+        }
+        return out.mapValues(\.count)
+    }
+
     // MARK: Plan
 
     public struct Placement: Equatable, Sendable {
@@ -387,6 +409,7 @@ public struct PoolEngine: Sendable {
         public var moved = 0
         public var verified = 0
         public var repaired = 0
+        public var otherCopied = 0
         public var failed: [String] = []
         public var drained: [String] = []
         public var status = PoolStatus()
@@ -394,12 +417,13 @@ public struct PoolEngine: Sendable {
         public init() {}
     }
 
-    /// One round of pool work, at most `limit` copies.
     /// One pool writer at a time (Back Up Now and the background job never copy side by side).
     static let writer = NSLock()
 
+    /// One round of pool work, at most `limit` copies. `otherFiles`: also walk the folders for files
+    /// Hearthbox does not track (when Back up every file or code projects is on): slower, so not every round.
     @discardableResult
-    public func step(limit: Int = 50, verifyLimit: Int = 50, isCancelled: @Sendable () -> Bool = { false }) throws -> StepReport {
+    public func step(limit: Int = 50, verifyLimit: Int = 50, otherFiles: Bool = false, isCancelled: @Sendable () -> Bool = { false }) throws -> StepReport {
         var rep = StepReport()
         guard Self.writer.try() else { return rep }
         defer { Self.writer.unlock() }
@@ -464,6 +488,15 @@ public struct PoolEngine: Sendable {
         }
         copies = try self.copies(members)
 
+        // 3b. Other files and code projects, once the tracked files are placed.
+        if otherFiles, allFiles || codeProjects, plan.placements.count <= limit, !isCancelled() {
+            let r = try placeOtherFiles(livePaths: Set(livePaths.keys), slots: slots, limit: max(0, limit - rep.copied), isCancelled: isCancelled)
+            rep.copied += r.copied
+            rep.otherCopied = r.copied
+            rep.status.otherFiles = r.total
+            rep.status.otherFilesOneCopy = r.oneCopy
+        }
+
         // 4. Drives that are too full: move whole folders to emptier drives (only when nothing waits).
         if plan.placements.isEmpty, !isCancelled() {
             rep.moved = try rebalance(files: files, copies: copies, members: members, limit: limit)
@@ -516,6 +549,59 @@ public struct PoolEngine: Sendable {
         guard !members.isEmpty else { return PoolStatus() }
         let slots = try self.slots(members)
         return try plan(files: liveFiles(), copies: copies(members), members: members, slots: slots).status
+    }
+
+    /// Files Hearthbox does not index (and code projects without build output) get pool copies like
+    /// the rest: the folder stays together, each copy is checked, a changed file keeps its old copy as a version.
+    func placeOtherFiles(livePaths: Set<String>, slots: [String: Slot], limit: Int,
+                         isCancelled: @Sendable () -> Bool) throws -> (copied: Int, total: Int, oneCopy: Int) {
+        let names = BackupEngine.destinationNames(for: roots)
+        let list = withoutActuallyEscaping(isCancelled) { stop in
+            BackupEngine.otherFiles(roots: roots, indexed: livePaths, excludedPaths: excludedPaths, codeProjects: codeProjects,
+                                    isCancelled: { stop() })
+        }
+            .filter { allFiles || $0.inProject }
+        let active = slots.values.filter { $0.member.state == .active }
+        var room = Dictionary(active.map { ($0.member.driveID, $0.room(limit: settings.fillLimit)) }, uniquingKeysWith: { a, _ in a })
+        // What is already in the pool, by original path.
+        var have: [String: [(root: String, size: Int64, modified: Double)]] = [:]
+        let activeRoots = Set(active.map(\.root))
+        for r in try index.db.query("SELECT path, dest_root, size, modified FROM backup_extras") {
+            guard let p = r.string("path"), let d = r.string("dest_root"), activeRoots.contains(d) else { continue }
+            have[p, default: []].append((d, r.int("size") ?? 0, r.double("modified") ?? 0))
+        }
+        var groupHome: [String: String] = [:]
+        for (p, hs) in have { if let h = hs.first { groupHome[(p as NSString).deletingLastPathComponent] = h.root } }
+        var copied = 0, oneCopy = 0
+        for f in list {
+            let mod: Double = f.modified.timeIntervalSince1970
+            let current = (have[f.path] ?? []).filter { (h: (root: String, size: Int64, modified: Double)) -> Bool in
+                h.size == f.size && abs(h.modified - mod) < 1
+            }
+            let physicalHave = Set(current.compactMap { c in active.first { $0.root == c.root }?.member.physicalID })
+                .union([rootPhysical[f.root] ?? "root:" + f.root])
+            if physicalHave.count >= settings.otherFilesCopies { continue }
+            if copied >= limit || isCancelled() { oneCopy += 1; continue }
+            let folder = (f.path as NSString).deletingLastPathComponent
+            let candidates = active.filter { !physicalHave.contains($0.member.physicalID) && (room[$0.member.driveID] ?? 0) >= f.size }
+            guard let target = candidates.first(where: { $0.root == groupHome[folder] })
+                    ?? candidates.max(by: { (room[$0.member.driveID] ?? 0) < (room[$1.member.driveID] ?? 0) }) else { oneCopy += 1; continue }
+            let rel = "/" + (names[f.root] ?? (f.root as NSString).lastPathComponent) + "/" + String(f.path.dropFirst(f.root.count + 1))
+            let dest = target.root + rel
+            do {
+                let sha = try Fingerprint.sha256(of: URL(fileURLWithPath: f.path))
+                try FileManager.default.createDirectory(atPath: (dest as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+                try BackupEngine(index: index).copyVerified(from: f.path, to: dest, expectedSha: sha, destRoot: target.root)
+                try index.db.execute("INSERT OR REPLACE INTO backup_extras (path, dest_root, dest_path, size, modified, sha256, copied_at) VALUES (?,?,?,?,?,?,?)",
+                                     [f.path, target.root, dest, f.size, f.modified.timeIntervalSince1970, sha, now()])
+                room[target.member.driveID, default: 0] -= f.size
+                groupHome[folder] = target.root
+                copied += 1
+            } catch {
+                oneCopy += 1
+            }
+        }
+        return (copied, list.count, oneCopy)
     }
 
     /// Copies `sha` to `destPath` from the library file, or from another verified copy, and checks it.

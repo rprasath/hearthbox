@@ -62,6 +62,8 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
     public var backupCodeProjects = false
     /// Backup pool rules (copies per kind, fill limits, checks).
     public var pool = PoolSettings()
+    /// Home Mac or companion (two Macs, one library).
+    public var homeMac = HomeMacSettings()
     /// Back up every file in the chosen folders, not only photos, videos and documents. Off by default.
     public var backupAllFiles = false
     /// Earlier copies of changed files are always kept on the drive (Versions); when on, they are thinned by `versionPolicy`.
@@ -134,7 +136,7 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
              autoTrashReview, checkForUpdates, backupVerifyFraction, spotlightIncludesSensitive,
              watchFolders, inboxFolders, inboxRules, includeApplePhotos, notifyBackup, notifyAutomation,
              notifyBackupOverdue, notifyImportantDates, showMenuBarExtra, keepRunningInMenuBar,
-             backupAllFiles, pruneVersions, versionPolicy, extraBackupFolders, backgroundPriority, backgroundSpeed, backgroundOff, scanExcludedFolders, backupCodeProjects, pool
+             backupAllFiles, pruneVersions, versionPolicy, extraBackupFolders, backgroundPriority, backgroundSpeed, backgroundOff, scanExcludedFolders, backupCodeProjects, pool, homeMac
     }
 
     /// Reads settings saved by any earlier version: missing keys keep their defaults.
@@ -175,6 +177,7 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
         scanExcludedFolders = try c.decodeIfPresent([String].self, forKey: .scanExcludedFolders) ?? d.scanExcludedFolders
         backupCodeProjects = try c.decodeIfPresent(Bool.self, forKey: .backupCodeProjects) ?? d.backupCodeProjects
         pool = (try? c.decodeIfPresent(PoolSettings.self, forKey: .pool)) ?? d.pool
+        homeMac = (try? c.decodeIfPresent(HomeMacSettings.self, forKey: .homeMac)) ?? d.homeMac
         backgroundOff = (try? c.decodeIfPresent(Set<BackgroundToggle>.self, forKey: .backgroundOff)) ?? d.backgroundOff
         pruneVersions = try c.decodeIfPresent(Bool.self, forKey: .pruneVersions) ?? d.pruneVersions
         versionPolicy = try c.decodeIfPresent(VersionPolicy.self, forKey: .versionPolicy) ?? d.versionPolicy

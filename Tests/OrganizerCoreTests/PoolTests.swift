@@ -220,6 +220,60 @@ final class PoolTests: XCTestCase {
         XCTAssertEqual(copies[w.library + "/2024/other.jpg"], 2)
     }
 
+    func testSafeToClearCountsOnlyCheckedPoolCopies() throws {
+        let w = try World()
+        w.drive("A", capacity: 400_000)
+        w.file("2024/p.jpg", bytes: 2000)
+        try w.scan()
+        try w.add("A")
+        try w.engine.step(limit: 100)
+        let sha = try XCTUnwrap(try w.index.files().first?.sha256)
+        XCTAssertEqual(try w.engine.verifiedPoolCopies()[sha], 1)
+        let copies = OneLibrary.copiesOutside(poolCopies: try w.engine.verifiedPoolCopies(), files: try w.index.files(), libraryRoot: w.library)
+        XCTAssertEqual(copies[sha], 2)
+        // A drive that is leaving the pool no longer counts.
+        let m = try XCTUnwrap(try PoolStore.members(index: w.index).first)
+        try PoolStore.setState(m.driveID, .draining, index: w.index)
+        XCTAssertNil(try w.engine.verifiedPoolCopies()[sha])
+    }
+
+    func testEveryFileAndCodeProjectsGoIntoThePool() throws {
+        let w = try World()
+        w.drive("A", capacity: 400_000)
+        w.file("2024/p.jpg", bytes: 2000)
+        w.file("Notes/recipe.xyz", bytes: 1500)          // a kind Hearthbox does not index
+        w.file("Code/App/App.csproj", bytes: 300)
+        w.file("Code/App/Program.cs", bytes: 800)
+        w.file("Code/App/bin/Debug/app.dll", bytes: 5000)  // build output: never copied
+        try w.scan()
+        try w.add("A")
+        var e = w.engine
+        // Off: only the tracked photo.
+        var r = try e.step(limit: 100, otherFiles: true)
+        XCTAssertEqual(r.copied, 1)
+        // Code projects only.
+        e.codeProjects = true
+        r = try e.step(limit: 100, otherFiles: true)
+        XCTAssertEqual(r.otherCopied, 2)
+        let extras = Set(try w.index.db.query("SELECT path FROM backup_extras").compactMap { $0.string("path") }.map { ($0 as NSString).lastPathComponent })
+        XCTAssertEqual(extras, ["App.csproj", "Program.cs"])
+        // Every file.
+        e.allFiles = true
+        r = try e.step(limit: 100, otherFiles: true)
+        XCTAssertEqual(r.otherCopied, 1)
+        XCTAssertEqual(r.status.otherFiles, 3)
+        XCTAssertEqual(r.status.otherFilesOneCopy, 0)
+        // Unchanged files are not copied again; a changed one is (its old copy kept as a version).
+        r = try e.step(limit: 100, otherFiles: true)
+        XCTAssertEqual(r.otherCopied, 0)
+        w.file("Notes/recipe.xyz", bytes: 1600)
+        r = try e.step(limit: 100, otherFiles: true)
+        XCTAssertEqual(r.otherCopied, 1)
+        let mount = w.drives["A"]!.mountPath
+        XCTAssertFalse(FileManager.default.fileExists(atPath: mount + "/Hearthbox Pool/Test Mac/Library/Code/App/bin/Debug/app.dll"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: mount + "/Hearthbox Pool/Test Mac/Library/Code/App/Program.cs"))
+    }
+
     func testBackupFoldersFromBeforeThePoolBecomeMembers() throws {
         let w = try World()
         w.drive("Old", capacity: 100_000)

@@ -48,7 +48,7 @@ extension AppModel {
     func startInboxTimer() {
         inboxTimer?.invalidate()
         inboxTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.checkInbox() }
+            Task { @MainActor in self?.checkInbox(); self?.sendHomeIfDue() }
         }
         scheduleInboxCheck(after: 5)
     }
@@ -64,7 +64,8 @@ extension AppModel {
         let documentRoot = config.documentLibraryRoot, reviewRoot = config.reviewRoot
         let wantsText = rules.contains { $0.mode != .off && !$0.textContains.isEmpty }
         let dismissed = dismissedInbox
-        let paused = config.backgroundPaused
+        // While another Mac is working on the same folders, automatic rules only suggest.
+        let paused = config.backgroundPaused || !otherMacs.isEmpty
         Task.detached(priority: .utility) {
             var items = InboxRules.list(folders: folders)
             let analyses = (try? index.analyses()) ?? [:]

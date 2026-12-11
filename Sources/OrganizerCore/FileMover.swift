@@ -144,7 +144,7 @@ public struct FileMover: Sendable {
         var settled = 0
         for r in try index.db.query("SELECT id, from_path, to_path, op FROM moves WHERE status='pending' ORDER BY id") {
             guard let id = r.int("id"), let from = r.string("from_path"), let to = r.string("to_path") else { continue }
-            if r.string("op") == "restore" {
+            if r.string("op") == "restore" || r.string("op") == "copy" {
                 // A restore copies (the backup stays): done if the copy reached its place.
                 if fm.fileExists(atPath: to) { try index.db.execute("UPDATE moves SET status='done' WHERE id=?", [id]) }
                 else { try index.db.execute("DELETE FROM moves WHERE id=?", [id]) }
@@ -182,7 +182,7 @@ public struct FileMover: Sendable {
         var restored = 0
         for r in rows {
             guard let from = r.string("from_path"), let to = r.string("to_path"), let id = r.int("id") else { continue }
-            if r.string("op") == "restore" {
+            if r.string("op") == "restore" || r.string("op") == "copy" {
                 // Undoing a restore: the restored copy goes to the Trash (the backup still has it).
                 if fm.fileExists(atPath: to) {
                     try fm.trashItem(at: URL(fileURLWithPath: to), resultingItemURL: nil)

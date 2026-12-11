@@ -66,6 +66,7 @@ public final class FileIndex: @unchecked Sendable {
         try migrateToVersion9()
         try migrateToVersion10()
         try migrateToVersion11()
+        try migrateToVersion12()
         try db.execute("PRAGMA user_version=\(Self.currentSchemaVersion)")
     }
 
@@ -81,7 +82,7 @@ public final class FileIndex: @unchecked Sendable {
     /// 9: folders kept whole (code projects, app libraries, virtual machines).
     /// 10: drives and where library and backup folders sit on them.
     /// 11: the backup pool.
-    public static let currentSchemaVersion = 11
+    public static let currentSchemaVersion = 12
 
     func migrateToVersion7() throws {
         try db.execute("""

@@ -255,6 +255,29 @@ spare room. Files in Downloads and feature-length videos get one copy unless you
 - The backup folders from before the pool became pool drives, keeping their copies.
 - The pool runs as a background job (Pause stops it); Back Up Now runs it to the end.
 
+## One library
+
+Safety & Setup > One library gathers one best copy of everything into one library folder.
+
+- **Measure.** For this Mac, iCloud Drive and each drive: files, size, what exists only there and
+  what is also elsewhere; whether the library's disk and the backup pool have room, and how many GB
+  are missing.
+- **Copy, never move.** For each piece of content not in the library, the best copy (full
+  resolution, real date, original format, not a messaging-app copy) is copied in: photos and videos
+  by year or event, documents by person and topic, edit sidecars and Live Photo videos with their
+  photo. Each copy is checked by SHA-256; History can undo the batch (the copies go to the Trash).
+- **Drive by drive.** Plug in one old drive at a time: copy what the library is missing, let the
+  pool make the second copy, then clear it.
+- **Safe to clear.** A folder appears when every file in it is in the library and has a checked
+  copy on a pool drive. Moving it to Review frees the space; Review keeps it 30 days. Nothing is
+  cleared automatically.
+- **Two Macs.** The home Mac (a Mac mini or iMac) keeps the library and shares an Inbox folder with
+  File Sharing (Hearthbox only opens the settings pane). A companion MacBook picks that shared Inbox
+  and copies its new photos, videos and documents there about hourly, each checked and remembered as
+  sent home; they stay on the MacBook too. Each Mac writes a small heartbeat file into the Inbox and
+  iCloud Drive/Hearthbox; while another Mac's heartbeat is under 10 minutes old, automatic rules only
+  suggest.
+
 ## Two-phase scanning
 
 1. **Quick scan** (minutes): lists every file with its size, date and photo details (EXIF date, size, GPS). The

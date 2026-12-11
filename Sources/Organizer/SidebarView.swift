@@ -108,6 +108,8 @@ private struct SidebarList: View, Equatable {
             Section(isExpanded: expanded(.safety)) {
                 row("Protection", "checkmark.shield", .protection)
                     .help("Does every file have a second copy on another drive? Backup is here too.")
+                row("One library", "square.stack.3d.up", .oneLibrary)
+                    .help("Gather one copy of everything into one library, then clear the old copies safely")
                 row("Automations", "wand.and.stars", .automations, badge: badges.automations)
                     .help("Rules that file new downloads and documents for you")
                 row("Review", "tray.2", .review)

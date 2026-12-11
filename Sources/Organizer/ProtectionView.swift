@@ -229,8 +229,13 @@ extension AppModel {
         var rootPhysical: [String: String] = [:]
         for r in roots { rootPhysical[r] = physical[r] ?? "root:" + r }
         let memberRoots = Set(poolMembers.map(\.lastRoot))
-        return PoolEngine(index: index, probe: SystemVolumeProbe(), roots: roots, rootPhysical: rootPhysical,
-                          otherCopyPhysical: physical.filter { !memberRoots.contains($0.key) && !roots.contains($0.key) }, settings: config.pool)
+        var e = PoolEngine(index: index, probe: SystemVolumeProbe(), roots: roots, rootPhysical: rootPhysical,
+                           otherCopyPhysical: physical.filter { !memberRoots.contains($0.key) && !roots.contains($0.key) }, settings: config.pool)
+        e.allFiles = config.backupAllFiles
+        e.codeProjects = config.backupCodeProjects
+        e.excludedPaths = roots.reduce(into: Set<String>()) { $0.formUnion(config.excludedPaths(whenScanning: $1)) }
+            .union([LibraryConfig.supportDirectory.path])
+        return e
     }
 
     /// Once: the backup folders from before the pool become pool drives (their copies keep counting).
@@ -248,7 +253,10 @@ extension AppModel {
     }
 
     func poolStepped(_ r: PoolEngine.StepReport) {
-        poolStatus = r.status
+        var s = r.status
+        // The other-files counts come from the passes that walked the folders; keep the last ones.
+        if s.otherFiles == 0, let old = poolStatus { s.otherFiles = old.otherFiles; s.otherFilesOneCopy = max(0, old.otherFilesOneCopy - r.otherCopied) }
+        poolStatus = s
         queue.pendingPool = max(0, r.status.waitingFiles)
         if !r.drained.isEmpty {
             lastMessage = "\(r.drained.joined(separator: ", ")) left the pool: everything on it now has its copies on other drives."
@@ -305,7 +313,7 @@ extension AppModel {
             var copied = 0, failed = 0
             var last = PoolEngine.StepReport()
             for _ in 0..<10_000 {
-                guard let r = try? engine.step(limit: 200, verifyLimit: 200) else { break }
+                guard let r = try? engine.step(limit: 200, verifyLimit: 200, otherFiles: true) else { break }
                 last = r
                 copied += r.copied; failed += r.failed.count
                 let c = copied
@@ -354,6 +362,12 @@ struct PoolSection: View {
     }
 
     @ViewBuilder private func statusLines(_ s: PoolStatus) -> some View {
+        if s.otherFiles > 0 {
+            Label(s.otherFilesOneCopy == 0 ? "Other files and code projects: all \(s.otherFiles.formatted()) have two copies"
+                                           : "Other files and code projects: \(s.otherFilesOneCopy.formatted()) of \(s.otherFiles.formatted()) have one copy so far",
+                  systemImage: "doc.on.doc")
+                .foregroundStyle(s.otherFilesOneCopy == 0 ? Color.secondary : Color.orange)
+        }
         if s.waitingFiles > 0 {
             Label("\(s.waitingFiles.formatted()) files (\(ByteCountFormatter.string(fromByteCount: s.waitingBytes, countStyle: .file))) are being copied", systemImage: "arrow.triangle.2.circlepath")
         }

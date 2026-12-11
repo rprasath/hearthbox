@@ -123,6 +123,7 @@ struct MainView: View {
             case .photoDuplicates: DuplicatesView(scope: .media).id(DuplicateScope.media)
             case .documentDuplicates: DuplicatesView(scope: .documents).id(DuplicateScope.documents)
             case .protection: ProtectionView()
+            case .oneLibrary: OneLibraryView()
             case .backup: BackupView()
             case .people: PeopleView()
             case .cleanup: CleanupView()

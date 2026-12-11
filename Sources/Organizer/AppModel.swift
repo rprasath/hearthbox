@@ -139,6 +139,18 @@ struct QueueProgress: Equatable {
     }
 }
 
+/// True at most once an hour.
+final class HourlyGate: @unchecked Sendable {
+    private var last = Date.distantPast
+    private let lock = NSLock()
+    func checkAndSet(now: Date = Date()) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard now.timeIntervalSince(last) > 3600 else { return false }
+        last = now
+        return true
+    }
+}
+
 /// Lets background tasks reach the model without keeping it alive.
 final class WeakModel: @unchecked Sendable {
     weak var model: AppModel?
@@ -253,6 +265,13 @@ final class AppModel: ObservableObject {
     @Published var protection: ProtectionReport?
     @Published var poolMembers: [PoolMember] = []
     @Published var poolStatus: PoolStatus?
+    /// One library: what is where, and the folders whose files are safe in the library and pool.
+    @Published var oneLibraryMeasure: OneLibrary.Measure?
+    @Published var safeToClear: [OneLibrary.ClearCandidate] = []
+    @Published var measuring = false
+    /// Other Macs working on the shared folders right now (their heartbeat is under 10 minutes old).
+    @Published var otherMacs: [Heartbeat.Beat] = []
+    var heartbeatTimer: Timer?
     var driveObservers: [NSObjectProtocol] = []
     var lastPoolNotice = Date.distantPast
 
@@ -279,6 +298,7 @@ final class AppModel: ObservableObject {
         leaveOutCodeProjectsOnce()
         watchForBackupDrive()
         migrateBackupFoldersToPoolOnce()
+        beat()
         reloadPool()
         watchDrivesForProtection()
         refreshProtection()
@@ -545,6 +565,7 @@ final class AppModel: ObservableObject {
         let scheduler = config.backgroundScheduler
         let searchIndexer = indexer
         let poolEngine = makePoolEngine()
+        let poolOtherFilesDue = HourlyGate()
         let box = WeakModel(self)
         queue.running = true
         queueTask = Task.detached(priority: .background) {
@@ -614,7 +635,9 @@ final class AppModel: ObservableObject {
                     if n > 0 { await box.model?.queueStep(phase: .photoContent, waiting: false, reloadPhotos: false) }
                     return n
                 case .pool:
-                    guard let poolEngine, let r = try? poolEngine.step(limit: 20 * more, verifyLimit: 20 * more, isCancelled: cancelled),
+                    // Other files (a walk of the folders) at most once an hour.
+                    let walk = poolOtherFilesDue.checkAndSet()
+                    guard let poolEngine, let r = try? poolEngine.step(limit: 20 * more, verifyLimit: 20 * more, otherFiles: walk, isCancelled: cancelled),
                           r.didWork else { return 0 }
                     await box.model?.poolStepped(r)
                     return r.copied + r.moved + r.relocated + r.repaired + r.retired + 1
