@@ -49,9 +49,10 @@ extension AppModel {
     func refreshFolderProgress() {
         guard !countingFolders else { return }
         countingFolders = true
-        let index = self.index
+        let index = self.index, libraryRoots = config.libraryRoots
+        let backupFolders = config.backupTargets.flatMap(\.folders)
         Task.detached(priority: .utility) {
-            let p = (try? FolderProgress.all(index)) ?? [:]
+            let p = (try? FolderProgress.all(index, libraryRoots: libraryRoots, backupFolders: backupFolders)) ?? [:]
             await MainActor.run {
                 self.countingFolders = false
                 let now = Date()

@@ -85,6 +85,12 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
     /// whether it is finished. Until then only listing and fingerprints run in the background.
     public var guideStep = 1
     public var guideFinished = false
+    /// Backup 1 and Backup 2 (1.4.0). The older backup drive, second place and pool were moved
+    /// into these once (`backupsMigrated`); the pool no longer runs after that.
+    public var backup1: BackupTarget?
+    public var backup2: BackupTarget?
+    public var backupsMigrated = false
+    public var backupTargets: [BackupTarget] { [backup1, backup2].compactMap { $0 } }
     /// The user paused background fingerprinting and AI reading.
     public var backgroundPaused = false
     /// Rename camera-named photos (IMG_1234.HEIC) to their capture date when organizing. Off by default.
@@ -146,7 +152,7 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
              documentLayout, tagDocumentsInFinder, lookUpPlaceNames, searchExcludedFolders, spotlightEnabled,
              autoTrashReview, checkForUpdates, backupVerifyFraction, spotlightIncludesSensitive,
              watchFolders, inboxFolders, inboxRules, includeApplePhotos, notifyBackup, notifyAutomation,
-             notifyBackupOverdue, notifyImportantDates, showMenuBarExtra, keepRunningInMenuBar, guideStep, guideFinished,
+             notifyBackupOverdue, notifyImportantDates, showMenuBarExtra, keepRunningInMenuBar, guideStep, guideFinished, backup1, backup2, backupsMigrated,
              backupAllFiles, pruneVersions, versionPolicy, extraBackupFolders, backgroundPriority, backgroundSpeed, backgroundOff, scanExcludedFolders, backupCodeProjects, pool, homeMac, relief
     }
 
@@ -175,6 +181,9 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
         setupComplete = try c.decodeIfPresent(Bool.self, forKey: .setupComplete) ?? d.setupComplete
         guideStep = min(7, max(1, try c.decodeIfPresent(Int.self, forKey: .guideStep) ?? d.guideStep))
         guideFinished = try c.decodeIfPresent(Bool.self, forKey: .guideFinished) ?? d.guideFinished
+        backup1 = try? c.decodeIfPresent(BackupTarget.self, forKey: .backup1)
+        backup2 = try? c.decodeIfPresent(BackupTarget.self, forKey: .backup2)
+        backupsMigrated = try c.decodeIfPresent(Bool.self, forKey: .backupsMigrated) ?? d.backupsMigrated
         backgroundPaused = try c.decodeIfPresent(Bool.self, forKey: .backgroundPaused) ?? d.backgroundPaused
         renamePhotosByDate = try c.decodeIfPresent(Bool.self, forKey: .renamePhotosByDate) ?? d.renamePhotosByDate
         documentLayout = try c.decodeIfPresent(DocumentLayout.self, forKey: .documentLayout) ?? d.documentLayout
@@ -219,6 +228,7 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
     public var backgroundScheduler: BackgroundScheduler {
         var s = BackgroundScheduler(priority: backgroundPriority, speed: backgroundSpeed, off: backgroundOff, lookUpPlaces: lookUpPlaceNames)
         s.setupStage = !guideFinished && guideStep < 7
+        s.poolOff = backupsMigrated
         return s
     }
 
@@ -322,6 +332,8 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
         var out = Set<String>()
         for other in sourceRoots where other != root && other.hasPrefix(root + "/") { out.insert(other) }
         for b in backupPaths { out.insert(b) }
+        // Backup 1 and 2 are never scanned, wherever their folders are.
+        for t in backupTargets { out.formUnion(t.folders) }
         for r in reviewRoots { out.insert(r) }
         out.formUnion(scanRules.excluded(under: root))
         return out

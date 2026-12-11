@@ -33,6 +33,8 @@ public struct Scanner: Sendable {
         "Backups.backupdb", "MobileSync",
         // Volume bookkeeping
         ".Spotlight-V100", ".fseventsd", ".DocumentRevisions-V100", ".TemporaryItems",
+        // Backup 1 and 2's folder on a drive
+        BackupSets.folderName,
     ]
 
     /// Folder names skipped when they sit directly in the home folder, the startup disk or the

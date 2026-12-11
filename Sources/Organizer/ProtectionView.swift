@@ -316,6 +316,8 @@ extension AppModel {
 
     /// Back Up Now with a pool: run pool steps until nothing is left (with progress).
     func runPoolNow() {
+        // Backup 1 and 2 replaced the pool.
+        if config.backupsMigrated { runBackupTargets(); return }
         guard let engine = makePoolEngine(), activity == nil else { return }
         activity = "Copying to the backup pool…"
         Task.detached(priority: .utility) {

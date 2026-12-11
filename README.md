@@ -277,9 +277,24 @@ puts it off, and a banner brings it back):
    or copy, on this Mac rather than an old drive, then the oldest. Accept all suggestions at once
    or pair by pair. Extras on the same drive go to Review on that drive (kept 30 days); extras on
    another drive stay where they are and count as a backup copy. Nothing is deleted.
-5. **Organize**, 6. **Back up** and 7. **Make searchable** follow. Until step 7, only listing and
-   fingerprints run in the background: thumbnails, faces, text and AI sorting wait, so they are
-   made once per file.
+5. **Organize**: one copy of each file goes into the library. Folders with a name of their own
+   ("Goa trip", "Taxes 2023") stay whole, as albums; only loose photos and camera folders (DCIM,
+   Untitled, date folders) are sorted by date. Files already on the library's drive are moved
+   (History can undo it); files on other drives are copied and their originals stay.
+6. **Back up**: Backup 1 and Backup 2, on two different drives, neither of them the library's.
+   Each has a Photos, a Videos and a Documents folder (by default in a "Hearthbox Backup" folder on
+   the drive; each can be changed). Choosing a drive shows what it needs and its free space, with
+   Start. Backups copy the library only, each file once, checked by fingerprint; copies an older
+   backup left on the same drive are moved into place instead of copied again. Old copies of a
+   file can be cleared (to Review) once the library and both backups have it: three copies.
+   Settings from before 1.4 (the backup drive, the second backup place, pool drives) become
+   Backup 1 and 2, and the pool stops.
+7. **Make searchable**. Until step 7, only listing and fingerprints run in the background:
+   thumbnails, faces, text and AI sorting wait, so they are made once per file.
+
+**Home** shows the totals, what is running now, and one row per folder with how far each stage
+has got: found, fingerprinted, extra copies, in the library and backed up, with the library and
+its backups below.
 
 A folder added later (from the sidebar or the folder tree) is scanned straight away.
 
@@ -470,7 +485,7 @@ Requires macOS 14+ and Xcode 16+ (Xcode 26 for Apple Intelligence). Build with X
 ```sh
 swift test             # core engine tests
 swift run Hearthbox    # run the app
-scripts/make-app.sh    # dist/Hearthbox.app + Hearthbox-<version>.zip + .dmg (VERSION=1.3.0 to override)
+scripts/make-app.sh    # dist/Hearthbox.app + Hearthbox-<version>.zip + .dmg (VERSION=1.4.0 to override)
 ```
 
 Releases: pushing a tag `v*` runs `.github/workflows/release.yml`, which tests, builds and attaches the zip and DMG

@@ -254,7 +254,7 @@ final class AppModel: ObservableObject {
     var watchResumeID: UInt64?
     var pendingWatchActions: [WatchAction] = []
     var watchUpdateRunning = false
-    private var accessedURLs: [URL] = []
+    var accessedURLs: [URL] = []
     private var mountObserver: NSObjectProtocol?
     var queueTask: Task<Void, Never>?
     /// Makes grid thumbnails ahead of time in the background queue.
@@ -280,6 +280,10 @@ final class AppModel: ObservableObject {
     var scanSoonTask: Task<Void, Never>?
     var rescanAfterThis = false
     @Published var backupSpace: BackupSpace?
+    @Published var backupTargetInfo: [Int: BackupTargetInfo] = [:]
+    @Published var backupCopyCounts: [String: Int] = [:]
+    @Published var backupCancel: CancelFlag?
+    @Published var organizeSummary: OrganizeSummary?
     /// Files on pool drives already counted as backup copies (One library shows it).
     @Published var adoptedCopyCount = 0
     /// Set while a scan runs: Stop sets it.
@@ -336,6 +340,7 @@ final class AppModel: ObservableObject {
         if faceEngine == nil && screen == .people { screen = .library }
         resolveBookmarks()
         restoreLastUndo()
+        migrateBackupsOnce()
         reloadFromIndex()
         reloadScanUnits()
         leaveOutCodeProjectsOnce()
@@ -1258,6 +1263,7 @@ final class AppModel: ObservableObject {
     /// is set up (before 1.3.0 the pool always took over and the chosen drive got nothing).
     func runBackup(toChosenDrive: Bool = false) {
         // With a pool, Back Up Now (and a drive being plugged in) fills the pool.
+        if config.backupsMigrated { runBackupTargets(); return }
         if !poolMembers.isEmpty && !toChosenDrive { runPoolNow(); return }
         let dests = availableBackupPaths
         guard !dests.isEmpty else {
@@ -1344,9 +1350,19 @@ final class AppModel: ObservableObject {
 
     private func watchForBackupDrive() {
         mountObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didMountNotification, object: nil, queue: .main) { [weak self] _ in
+            forName: NSWorkspace.didMountNotification, object: nil, queue: .main) { [weak self] note in
+            let mounted = (note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL)?.standardizedFileURL.path
             Task { @MainActor in
-                guard let self, self.config.autoBackupWhenDriveConnected, !self.availableBackupPaths.isEmpty else { return }
+                guard let self, self.config.autoBackupWhenDriveConnected else { return }
+                if self.config.backupsMigrated {
+                    // Only when a Backup 1 or 2 drive itself was plugged in, and there is something to back up.
+                    guard let m = mounted, let slot = [1, 2].first(where: { self.backupTarget($0)?.drive == m }) else { return }
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    while self.activity != nil { try? await Task.sleep(nanoseconds: 1_000_000_000) }
+                    if self.config.hasLibrary { self.runBackupTargets(slot) }
+                    return
+                }
+                guard !self.availableBackupPaths.isEmpty else { return }
                 self.scanAll()
                 // Give the scan a head start; runBackup waits if a scan is still running.
                 try? await Task.sleep(nanoseconds: 2_000_000_000)

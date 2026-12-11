@@ -35,6 +35,9 @@ struct OrganizerApp: App {
                 .environmentObject(model)
                 .onAppear {
                     WindowSnapshot.startIfEnabled()
+                    // Test-only: open a given screen (with HEARTHBOX_SNAPSHOT).
+                    if WindowSnapshot.enabled, let s = ProcessInfo.processInfo.environment["HEARTHBOX_SNAPSHOT_SCREEN"],
+                       let item = SidebarItem(rawValue: s) { model.screen = item }
                     appDelegate.model = model
                     NSApp.setActivationPolicy(.regular)
                 }
@@ -130,7 +133,7 @@ struct MainView: View {
             case .protection: ProtectionView()
             case .oneLibrary: OneLibraryView()
             case .iCloudSpace: ICloudSpaceView()
-            case .backup: BackupView()
+            case .backup: if model.config.backupsMigrated { BackupTargetsView() } else { BackupView() }
             case .people: PeopleView()
             case .cleanup: CleanupView()
             case .space: SpaceView()

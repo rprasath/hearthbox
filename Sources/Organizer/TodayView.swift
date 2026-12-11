@@ -16,6 +16,7 @@ struct TodayView: View {
                     Spacer()
                     ScanWithIPhoneButton().fixedSize()
                 }
+                HomeSection()
                 ProtectionTodayLine()
                 if let q = model.queue.label(paused: model.config.backgroundPaused) {
                     HStack(spacing: 8) {
@@ -52,7 +53,7 @@ struct TodayView: View {
             }
             .padding(24)
         }
-        .navigationTitle("Today")
+        .navigationTitle("Home")
         .onAppear { if !model.reviewLoaded { model.loadReview() } }
     }
 

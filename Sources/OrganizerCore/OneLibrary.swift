@@ -137,7 +137,7 @@ public enum OneLibrary {
                             videoRoot: String? = nil, libraryRoots: [String]? = nil, layout: PhotoLayout, eventGapHours: Double = 8, analyses: [String: (topic: String, person: String?)] = [:],
                             home: String, only placeKey: String? = nil, volumes: String = "/Volumes",
                             listDirectory: (String) -> [String] = AssetGroups.diskListing,
-                            sameVolume: ((String, String) -> Bool)? = nil) -> [PlannedCopy] {
+                            sameVolume: ((String, String) -> Bool)? = nil, keepNamedFolders: Bool = false) -> [PlannedCopy] {
         let libraryRoots = libraryRoots ?? [libraryRoot]
         let inLibrary = Set(files.filter { place(of: $0.path, libraryRoots: libraryRoots, home: home, volumes: volumes).kind == .library }.map(\.sha256))
         let candidates = files.filter { !$0.sha256.isEmpty && !$0.inCloud && !inLibrary.contains($0.sha256)
@@ -157,7 +157,23 @@ public enum OneLibrary {
         }
         var out: [PlannedCopy] = []
         var taken = Set<String>()
-        let media = best.filter { $0.kind == .photo || $0.kind == .video }
+        var media = best.filter { $0.kind == .photo || $0.kind == .video }
+        var docs = best.filter { $0.kind == .document }
+        // Named folders ("Goa trip", "Wedding/Reception") stay whole, as albums; only loose files
+        // and camera dumps (DCIM, Untitled, date folders) are sorted by date.
+        if keepNamedFolders {
+            for f in media + docs {
+                guard let album = albumFolder(of: f) else { continue }
+                let base = f.kind == .document ? documentRoot : (f.kind == .video ? (videoRoot ?? photoRoot) : photoRoot)
+                let rel = String(f.path.dropFirst(album.path.count + 1))
+                let dest = FileMover.freePath(base + "/" + album.name + "/" + rel, taken: taken)
+                taken.insert(dest)
+                out.append(PlannedCopy(from: f.path, to: dest, sha: f.sha256))
+            }
+            let inAlbums = Set(out.map(\.from))
+            media.removeAll { inAlbums.contains($0.path) }
+            docs.removeAll { inAlbums.contains($0.path) }
+        }
         for mv in PhotoOrganizer.plan(media, layout: layout, libraryRoot: photoRoot, videoRoot: videoRoot) {
             let dest = FileMover.freePath(mv.to, taken: taken)
             taken.insert(dest)
@@ -165,7 +181,7 @@ public enum OneLibrary {
             out.append(PlannedCopy(from: mv.from, to: dest, sha: sha))
         }
         // Media already at its planned place cannot be (it is outside the library), so every one has a move.
-        for d in best where d.kind == .document {
+        for d in docs {
             let a = analyses[d.path]
             var folder = documentRoot
             if let person = a?.person, !person.isEmpty { folder += "/" + FileNames.sanitizeFolder(person) }
@@ -266,13 +282,14 @@ public enum OneLibrary {
     /// `keep`: files that are themselves counted as backup copies (adopted on a pool drive): a folder
     /// holding one is never offered, or clearing it would remove the copy it relies on.
     public static func safeToClear(_ files: [IndexedFile], copies: [String: Int], libraryRoots: [String], home: String,
-                                   only placeKey: String? = nil, volumes: String = "/Volumes", keep: Set<String> = []) -> [ClearCandidate] {
+                                   only placeKey: String? = nil, volumes: String = "/Volumes", keep: Set<String> = [],
+                                   minCopies: Int = 2) -> [ClearCandidate] {
         func inLib(_ p: String) -> Bool { libraryRoots.contains { p.hasPrefix($0 + "/") } }
         let inLibrary = Set(files.filter { inLib($0.path) }.map(\.sha256))
         let outside = files.filter { !inLib($0.path) && !$0.path.contains("/\(ReviewFolder.name)/") }
             .filter { placeKey == nil || place(of: $0.path, libraryRoots: libraryRoots, home: home, volumes: volumes).key == placeKey }
         func safe(_ f: IndexedFile) -> Bool {
-            !f.sha256.isEmpty && !keep.contains(f.path) && inLibrary.contains(f.sha256) && (copies[f.sha256] ?? 0) >= 2
+            !f.sha256.isEmpty && !keep.contains(f.path) && inLibrary.contains(f.sha256) && (copies[f.sha256] ?? 0) >= minCopies
         }
         // Folder → all safe? A folder holding a library base is never offered.
         let protected = Set(libraryRoots.flatMap { r -> [String] in
@@ -327,5 +344,17 @@ public enum OneLibrary {
             }
         }
         return out
+    }
+
+    /// The nearest folder above a file (below the folder it was found in) with a name of its own:
+    /// "Goa trip" for ".../Goa trip/DCIM/IMG_1.jpg". Nil for loose files and camera dumps.
+    public static func albumFolder(of f: IndexedFile) -> (path: String, name: String)? {
+        var dir = (f.path as NSString).deletingLastPathComponent
+        while dir.count > f.root.count, dir.hasPrefix(f.root + "/") {
+            let name = (dir as NSString).lastPathComponent
+            if !FolderPairs.isGenericFolder(name) && !ReviewFolder.names.contains(name) { return (dir, name) }
+            dir = (dir as NSString).deletingLastPathComponent
+        }
+        return nil
     }
 }

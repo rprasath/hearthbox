@@ -173,8 +173,37 @@ public struct FolderProgress: Equatable, Sendable, Identifiable {
     public var toFingerprint: Int { max(0, files - fingerprinted - inCloud) }
     public var fingerprintDone: Bool { toFingerprint == 0 }
     public var fingerprintFraction: Double { files == 0 ? 1 : Double(fingerprinted + inCloud) / Double(files) }
+    /// Files whose content is in the library (for the library's own folders: all fingerprinted files).
+    public var inLibrary = 0
+    /// Files whose content has a checked copy on a backup (Backup 1 or 2).
+    public var backedUp = 0
 
     public init(root: String) { self.root = root }
+
+    /// `all`, plus how much of each folder is in the library and backed up (for Home).
+    public static func all(_ index: FileIndex, libraryRoots: [String], backupFolders: [String]) throws -> [String: FolderProgress] {
+        var out = try all(index)
+        func marks(_ n: Int) -> String { Array(repeating: "?", count: n).joined(separator: ",") }
+        if !libraryRoots.isEmpty {
+            for r in try index.db.query("""
+                SELECT root, COUNT(*) AS n FROM files WHERE sha256 != ''
+                AND sha256 IN (SELECT sha256 FROM files WHERE sha256 != '' AND root IN (\(marks(libraryRoots.count))))
+                GROUP BY root
+                """, libraryRoots.map { $0 as Any }) {
+                if let root = r.string("root") { out[root]?.inLibrary = Int(r.int("n") ?? 0) }
+            }
+        }
+        if !backupFolders.isEmpty {
+            for r in try index.db.query("""
+                SELECT root, COUNT(*) AS n FROM files WHERE sha256 != ''
+                AND sha256 IN (SELECT sha256 FROM backups WHERE dest_root IN (\(marks(backupFolders.count))))
+                GROUP BY root
+                """, backupFolders.map { $0 as Any }) {
+                if let root = r.string("root") { out[root]?.backedUp = Int(r.int("n") ?? 0) }
+            }
+        }
+        return out
+    }
 
     public static func all(_ index: FileIndex) throws -> [String: FolderProgress] {
         var out: [String: FolderProgress] = [:]

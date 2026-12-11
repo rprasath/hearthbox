@@ -250,6 +250,12 @@ public enum DiskSpace {
         return f < minimumFree + bytes
     }
 
+    /// The mount point of the volume holding `path` ("/" for the startup disk).
+    public static func volumeRoot(_ path: String) -> String? {
+        let url = URL(fileURLWithPath: LibraryBases.existingAncestor(path))
+        return (try? url.resourceValues(forKeys: [.volumeURLKey]))?.volume?.standardizedFileURL.path
+    }
+
     public static func volumeName(_ path: String) -> String {
         let url = URL(fileURLWithPath: LibraryBases.existingAncestor(path))
         let v = try? url.resourceValues(forKeys: [.volumeNameKey, .volumeIsInternalKey])

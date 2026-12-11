@@ -12,6 +12,7 @@ extension AppModel {
         let fill = config.pool.fillLimit
         let members = poolMembers.filter(\.counts)
         let engine = makePoolEngine()
+        let targets = config.backupsMigrated ? config.backupTargets : nil
         Task.detached(priority: .userInitiated) {
             let files = (try? index.files()) ?? []
             let probe = SystemVolumeProbe()
@@ -29,7 +30,12 @@ extension AppModel {
             let measure = OneLibrary.measure(files, libraryRoots: libraryRoots, home: home, libraryFree: libraryFree, poolUsable: poolUsable)
             var safe: [OneLibrary.ClearCandidate] = []
             var adopted = 0
-            if !libraryRoots.isEmpty, let engine, let pool = try? engine.verifiedPoolCopies() {
+            if let targets, !libraryRoots.isEmpty {
+                // Backup 1 and 2: an old copy can go once the library copy and both backups are checked.
+                let backed = (try? BackupSets.copies(index, targets: targets)) ?? [:]
+                let copies = OneLibrary.copiesOutside(poolCopies: backed, files: files, libraryRoots: libraryRoots)
+                safe = OneLibrary.safeToClear(files, copies: copies, libraryRoots: libraryRoots, home: home, minCopies: 3)
+            } else if !libraryRoots.isEmpty, let engine, let pool = try? engine.verifiedPoolCopies() {
                 let copies = OneLibrary.copiesOutside(poolCopies: pool, files: files, libraryRoots: libraryRoots)
                 // Files already on a pool drive count as its backup copies, so they are never cleared.
                 let kept = (try? engine.adoptedCopies()) ?? []
@@ -60,7 +66,7 @@ extension AppModel {
             let plan = OneLibrary.plan(files, libraryRoot: library, photoRoot: photoRoot, documentRoot: docRoot, videoRoot: videoRoot,
                                        libraryRoots: roots, layout: layout, eventGapHours: gap,
                                        analyses: AppModel.documentFolders(index: index), home: home, only: placeKey,
-                                       sameVolume: volumes.same)
+                                       sameVolume: volumes.same, keepNamedFolders: true)
             return (plan, AppModel.copyPreview(plan, ctx))
         }.value
     }

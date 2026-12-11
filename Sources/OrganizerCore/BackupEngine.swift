@@ -1,6 +1,7 @@
 import Foundation
 
 public struct BackupStatus: Sendable {
+    public init() {}
     public var totalFiles = 0
     public var totalBytes: Int64 = 0
     public var backedUp = 0
@@ -32,6 +33,8 @@ public struct BackupReport: Sendable {
     public var versionsMigrated = 0
     /// Old versions removed by the keep policy.
     public var versionsPruned = 0
+    /// Stopped because the backup drive is full.
+    public var full = false
 }
 
 /// Keeps a second copy of every indexed file on another drive. Only new or changed files
@@ -41,7 +44,17 @@ public struct BackupReport: Sendable {
 /// thinned out by the keep policy (daily, weekly, monthly).
 public struct BackupEngine: Sendable {
     public let index: FileIndex
-    public init(index: FileIndex) { self.index = index }
+    /// Backup 1 and 2 (1.4.0): each library base is backed up into its own folder, so the files
+    /// go straight into it (no folder named after the base).
+    public var flat = false
+    /// Earlier backup copies on the same drive (the old backup drive or pool folder) are moved into
+    /// place instead of copied again, when their fingerprint matches.
+    public var adoptOtherCopies = false
+    /// Folders of active backups: their copies are never taken.
+    public var keepRoots: Set<String> = []
+    public init(index: FileIndex, flat: Bool = false, adoptOtherCopies: Bool = false, keepRoots: Set<String> = []) {
+        self.index = index; self.flat = flat; self.adoptOtherCopies = adoptOtherCopies; self.keepRoots = keepRoots
+    }
 
     /// Folder name used on the backup drive for each source root. Two roots with the same
     /// name (e.g. two "Photos" folders) get distinct names.
@@ -58,6 +71,7 @@ public struct BackupEngine: Sendable {
     }
 
     public func destinationPath(for f: IndexedFile, destRoot: String, names: [String: String]) -> String {
+        if flat { return (destRoot as NSString).appendingPathComponent(f.relativePath) }
         let folder = names[f.root] ?? (f.root as NSString).lastPathComponent
         return (destRoot as NSString).appendingPathComponent("\(folder)/\(f.relativePath)")
     }
@@ -116,6 +130,17 @@ public struct BackupEngine: Sendable {
             guard let p = r.string("path"), let d = r.string("dest_path"), let h = r.string("sha256") else { continue }
             if !livePaths.contains(p) { orphanBySha[h] = (p, d) }
         }
+        // Copies an earlier backup left on this same drive: moved into place, not copied again.
+        var adoptable: [String: (path: String, destRoot: String, dest: String)] = [:]
+        if adoptOtherCopies, let volume = DiskSpace.volumeRoot(destRoot) {
+            let prefix = volume == "/" ? "/" : volume + "/"
+            for r in try index.db.query("SELECT path, dest_root, dest_path, sha256 FROM backups WHERE dest_root != ? AND substr(dest_path, 1, ?) = ?",
+                                        [destRoot, prefix.unicodeScalars.count, prefix]) {
+                guard let p = r.string("path"), let dr = r.string("dest_root"), let d = r.string("dest_path"), let h = r.string("sha256"),
+                      !d.hasPrefix(destRoot + "/"), !keepRoots.contains(dr) else { continue }
+                adoptable[h] = (p, dr, d)
+            }
+        }
 
         // Copies of changed files used to be kept as "name (2)" next to them: move those to Versions once.
         let tracked = Set(try index.db.query(
@@ -141,7 +166,18 @@ public struct BackupEngine: Sendable {
                     try index.db.execute("DELETE FROM backups WHERE path=? AND dest_root=?", [orphan.path, destRoot])
                     orphanBySha[f.sha256] = nil
                     report.relocated += 1
+                } else if let a = adoptable[f.sha256], fm.fileExists(atPath: a.dest), !fm.fileExists(atPath: dest),
+                          (try? Fingerprint.sha256(of: URL(fileURLWithPath: a.dest))) == f.sha256 {
+                    try fm.moveItem(atPath: a.dest, toPath: dest)
+                    try index.db.execute("DELETE FROM backups WHERE path=? AND dest_root=?", [a.path, a.destRoot])
+                    adoptable[f.sha256] = nil
+                    report.relocated += 1
                 } else {
+                    if let free = DiskSpace.free(destRoot), free < f.size + DiskSpace.minimumFree {
+                        report.failed.append(f.path)
+                        report.full = true
+                        break
+                    }
                     try copyVerified(from: f.path, to: dest, expectedSha: f.sha256, destRoot: destRoot)
                     report.copied += 1
                     report.copiedBytes += f.size

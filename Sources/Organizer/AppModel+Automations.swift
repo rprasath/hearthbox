@@ -14,10 +14,18 @@ extension AppModel {
         i.similarStacks = stacks.count
         i.reviewCount = reviewItems.count
         i.reviewBytes = reviewItems.reduce(0) { $0 + $1.size }
-        i.backupConfigured = config.backupFolder != nil
-        i.backupDriveConnected = backupDestination != nil
-        i.lastBackup = backupStatus?.lastBackup
-        i.filesWaitingForBackup = backupStatus?.pendingFiles ?? 0
+        if config.backupsMigrated {
+            // Backup 1 and 2: the Home table and backup line show them.
+            i.backupConfigured = !config.backupTargets.isEmpty
+            i.backupDriveConnected = config.backupTargets.contains(where: \.isPluggedIn)
+            i.lastBackup = config.backupTargets.compactMap(\.lastRun).max()
+            i.filesWaitingForBackup = backupTargetInfo.values.map(\.status.pendingFiles).max() ?? 0
+        } else {
+            i.backupConfigured = config.backupFolder != nil
+            i.backupDriveConnected = backupDestination != nil
+            i.lastBackup = backupStatus?.lastBackup
+            i.filesWaitingForBackup = backupStatus?.pendingFiles ?? 0
+        }
         i.cloudOnly = cloudOnlyCount
         i.inboxSuggestions = inboxSuggestions.count
         i.alreadyInPhotos = config.includeApplePhotos ? alreadyInPhotos.count : 0

@@ -4,6 +4,8 @@ import AppKit
 /// is drawn into `<folder>/window.png`, so a test run can be checked without screen recording.
 @MainActor
 enum WindowSnapshot {
+    static var enabled: Bool { !(ProcessInfo.processInfo.environment["HEARTHBOX_SNAPSHOT"] ?? "").isEmpty }
+
     static func startIfEnabled() {
         guard let dir = ProcessInfo.processInfo.environment["HEARTHBOX_SNAPSHOT"], !dir.isEmpty else { return }
         Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in

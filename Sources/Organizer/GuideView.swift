@@ -20,7 +20,9 @@ struct GuideView: View {
                     case .find: GuideFind()
                     case .fingerprint: GuideFingerprint()
                     case .duplicates: GuideDuplicates()
-                    case .organize, .backUp, .searchable: GuideComingNext()
+                    case .organize: GuideOrganize()
+                    case .backUp: GuideBackUp()
+                    case .searchable: GuideComingNext()
                     }
                 }
                 .padding(28)
@@ -298,15 +300,9 @@ private struct GuideComingNext: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        StepHeader(title: "Organize, back up, make searchable",
-                   detail: "The next update adds these steps here: one copy of each file into the library (moved when it is already on that drive), Backup 1 and Backup 2 with Photos, Videos and Documents folders, then thumbnails, faces and text once per file. Until then, One library and Backup work as before.")
-        HStack {
-            Button("Open One Library") { model.guideLater = true; model.screen = .oneLibrary }
-            Button("Open Backup") { model.guideLater = true; model.screen = .backup }
-        }
-        Text("Thumbnails, faces, document text and AI sorting wait until the library is organized, so they are made once per file and not for every old copy. Choose Make Searchable Now if you'd rather start them already.")
-            .font(.callout).foregroundStyle(.secondary)
-        StepButtons(back: .duplicates, nextTitle: "Make Searchable Now") { model.goToGuideStep(.searchable) }
+        StepHeader(title: "Make the library searchable",
+                   detail: "Thumbnails, faces, document text and AI sorting are made now, once for each file. They waited until the library was organized so they aren't made for every old copy.")
+        StepButtons(back: .backUp, nextTitle: "Make Searchable Now") { model.goToGuideStep(.searchable) }
     }
 }
 

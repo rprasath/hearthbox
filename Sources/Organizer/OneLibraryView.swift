@@ -129,7 +129,12 @@ struct OneLibraryView: View {
         } else {
             Label("The library's disk has room (\(bytes(m.libraryFree)) free).", systemImage: "checkmark.circle").foregroundStyle(.green)
         }
-        if model.poolMembers.isEmpty {
+        if model.config.backupsMigrated {
+            Label(model.config.backupTargets.isEmpty ? "No backup yet: choose a drive for Backup 1 under Backup."
+                  : "Backups: " + model.config.backupTargets.map(\.name).joined(separator: " and ") + ". Old copies can be cleared once the library and both backups have them.",
+                  systemImage: model.config.backupTargets.isEmpty ? "externaldrive.badge.plus" : "externaldrive.badge.checkmark")
+                .foregroundStyle(model.config.backupTargets.isEmpty ? .orange : .secondary)
+        } else if model.poolMembers.isEmpty {
             Label("No backup pool yet: add a drive under Protection so everything gets its second copy (needs about \(bytes(m.uniqueBytes))).",
                   systemImage: "externaldrive.badge.plus").foregroundStyle(.orange)
         } else if m.poolShortBytes > 0 {
@@ -178,8 +183,12 @@ struct OneLibraryView: View {
                 Text(p.place.name).bold()
                 step(1, done: p.toCopyFiles == 0,
                      p.toCopyFiles == 0 ? "Everything here is in the library" : "\(p.toCopyFiles.formatted()) files (\(bytes(p.toCopyBytes))) to copy to the library")
-                step(2, done: p.toCopyFiles == 0 && !model.poolMembers.isEmpty && (model.poolStatus?.waitingFiles ?? 0) == 0,
-                     model.poolMembers.isEmpty ? "Second copy: add a pool drive under Protection" : "Second copy in the backup pool")
+                if model.config.backupsMigrated {
+                    step(2, done: false, model.config.backupTargets.isEmpty ? "Backups: choose a drive for Backup 1 under Backup" : "Backed up by Backup 1 and 2")
+                } else {
+                    step(2, done: p.toCopyFiles == 0 && !model.poolMembers.isEmpty && (model.poolStatus?.waitingFiles ?? 0) == 0,
+                         model.poolMembers.isEmpty ? "Second copy: add a pool drive under Protection" : "Second copy in the backup pool")
+                }
                 step(3, done: false, clear.isEmpty ? "Safe to clear: not yet" : "Safe to clear: \(clear.count) folder\(clear.count == 1 ? "" : "s"), \(bytes(clear.reduce(0) { $0 + $1.bytes }))")
                 if !plugged { Text("Not plugged in").font(.caption).foregroundStyle(.orange) }
             }
@@ -212,10 +221,11 @@ struct OneLibraryView: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             if model.safeToClear.isEmpty {
-                Text("Folders appear here when every file in them is in the library and has a checked copy in the backup pool.")
+                Text(model.config.backupsMigrated ? "Folders appear here when every file in them is in the library and has a checked copy on both Backup 1 and Backup 2 (three copies)."
+                                                  : "Folders appear here when every file in them is in the library and has a checked copy in the backup pool.")
                     .foregroundStyle(.secondary)
             } else {
-                Text("Every file in these folders is in the library and in the backup pool. Moving them to Review frees the space; they stay in Review for 30 days.")
+                Text((model.config.backupsMigrated ? "Every file in these folders is in the library and on both backups." : "Every file in these folders is in the library and in the backup pool.") + " Moving them to Review frees the space; they stay in Review for 30 days.")
                     .foregroundStyle(.secondary)
                 ForEach(model.safeToClear) { c in
                     Toggle(isOn: Binding(get: { chosen.contains(c.folder) }, set: { if $0 { chosen.insert(c.folder) } else { chosen.remove(c.folder) } })) {

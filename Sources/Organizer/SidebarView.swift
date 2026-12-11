@@ -80,7 +80,7 @@ private struct SidebarList: View, Equatable {
 
     var body: some View {
         List(selection: Binding<Screen?>(get: { screen }, set: { if let s = $0 { model.screen = s } })) {
-            row("Today", "sun.max", .today)
+            row("Home", "house", .today)
                 .help("What needs doing: documents to sort, duplicates, backup…")
             row("Search", "magnifyingglass", .search)
                 .help("Search photos and documents (⌘F)")

@@ -141,6 +141,8 @@ public struct BackgroundScheduler: Sendable {
     /// faces, text and AI wait for step 7, so they are made once per unique file in the library
     /// instead of for every old copy. Backups already set up keep running.
     public var setupStage = false
+    /// Backup 1 and 2 replaced the pool: its job no longer runs.
+    public var poolOff = false
     public static let setupJobs: Set<BackgroundJob> = [.fingerprintDocuments, .fingerprintMedia, .searchIndex, .pool]
 
     public init(priority: WorkPriority = .balanced, speed: WorkSpeed = .gentle, off: Set<BackgroundToggle> = [], lookUpPlaces: Bool = false) {
@@ -149,6 +151,7 @@ public struct BackgroundScheduler: Sendable {
 
     public func isEnabled(_ job: BackgroundJob) -> Bool {
         if setupStage && !Self.setupJobs.contains(job) { return false }
+        if poolOff && job == .pool { return false }
         if job == .places { return lookUpPlaces }
         return job.toggle.map { !off.contains($0) } ?? true
     }
