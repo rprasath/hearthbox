@@ -92,6 +92,7 @@ struct TodayView: View {
         case .review: "tray.2"
         case .backup: "externaldrive.badge.exclamationmark"
         case .iCloud: "icloud"
+        case .homeMac: "desktopcomputer"
         }
     }
 
@@ -102,6 +103,7 @@ struct TodayView: View {
         case .duplicates, .similar, .alreadyInPhotos: .purple
         case .review: .gray
         case .iCloud: .teal
+        case .homeMac: .green
         }
     }
 }

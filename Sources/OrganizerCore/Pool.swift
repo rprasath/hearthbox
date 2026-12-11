@@ -131,9 +131,18 @@ public enum PoolStore {
         let m = PoolMember(driveID: f.volumeUUID, physicalID: f.physicalID, name: f.name, rel: "/\(folderName)/\(safe)",
                            mountPath: f.mountPath)
         try FileManager.default.createDirectory(atPath: m.root(at: f.mountPath), withIntermediateDirectories: true)
+        // Which Mac's pool this drive is in: another Mac asks before writing to it.
+        try? Data(MacID.current().utf8).write(to: URL(fileURLWithPath: f.mountPath + "/\(folderName)/" + ownerMarker))
         try save(m, index: index)
         try DriveStore.refresh(index: index, sources: [], libraryPath: nil, backups: [m.root(at: f.mountPath)], probe: probe)
         return m
+    }
+
+    public static let ownerMarker = ".hearthbox-mac"
+
+    /// The Mac whose pool a mounted drive is in, from the marker on it (nil when none).
+    public static func ownerMac(mountPath: String) -> String? {
+        (try? String(contentsOfFile: mountPath + "/\(folderName)/" + ownerMarker, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// The backup folders from before the pool become members, keeping their layout and copies.

@@ -21,6 +21,7 @@ extension AppModel {
         i.cloudOnly = cloudOnlyCount
         i.inboxSuggestions = inboxSuggestions.count
         i.alreadyInPhotos = config.includeApplePhotos ? alreadyInPhotos.count : 0
+        i.homeMacLine = homeMacLine
         i.iCloudReliefBytes = ReliefCategory.allCases.filter(\.onByDefault).reduce(Int64(0)) { $0 + ICloudRelief.total(reliefItems[$1] ?? []) }
         return i
     }
@@ -97,12 +98,16 @@ extension AppModel {
             let mod = (try? URL(fileURLWithPath: m.item.path).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
             return mod.map { now.timeIntervalSince($0) >= InboxRules.settleSeconds } ?? false
         }
-        guard !settled.isEmpty else { return }
-        let label = InboxRules.batchLabel(settled, reviewRoot: config.reviewRoot)
+        // With other Macs: only folders this Mac looks after (the owner files the rest itself).
+        let owners = config.homeMac.sharing ? sharedOwners : [:]
+        let me = MacID.current()
+        let ownedHere = settled.filter { FolderOwners.canChange($0.move.from, me: me, owners: owners) && FolderOwners.canChange($0.move.to, me: me, owners: owners) }
+        guard !ownedHere.isEmpty else { return }
+        let label = InboxRules.batchLabel(ownedHere, reviewRoot: config.reviewRoot)
         let newRoot = config.organizeMode == .libraryFolder ? config.libraryPath : nil
         let index = self.index
         Task.detached(priority: .utility) {
-            let report = try? FileMover(index: index).apply(settled.map(\.move), newRoot: newRoot, label: label)
+            let report = try? FileMover(index: index).apply(ownedHere.map(\.move), newRoot: newRoot, label: label)
             await MainActor.run {
                 guard let report, report.moved > 0 else { return }
                 self.lastMessage = label + ". Safety & Setup > History can undo it."

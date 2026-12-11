@@ -179,10 +179,11 @@ extension AppModel {
     /// Writes this Mac's heartbeat and reads the others' (every 2 minutes while a Mac role is set).
     func beat() {
         heartbeatTimer?.invalidate()
-        guard config.homeMac.role != nil else { otherMacs = []; return }
+        guard config.homeMac.role != nil || config.homeMac.sharing else { otherMacs = []; return }
         let tick = { [weak self] in
             guard let self else { return }
             let folders = self.heartbeatFolders, me = MacID.current(), name = self.libraryName
+            self.syncShared()
             Task.detached(priority: .utility) {
                 Heartbeat.write(to: folders, mac: me, name: name)
                 let others = Heartbeat.others(in: folders, me: me)

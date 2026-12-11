@@ -19,12 +19,14 @@ public struct TodayInputs: Sendable {
     public var alreadyInPhotos = 0
     /// What iCloud relief would free with the categories ticked by default.
     public var iCloudReliefBytes: Int64 = 0
+    /// On a companion Mac: the home Mac's last check, or files not sent home yet.
+    public var homeMacLine: String?
     public init() {}
 }
 
 /// One card on the Today screen: what needs doing and the screen that does it.
 public struct TodayCard: Identifiable, Equatable, Sendable {
-    public enum Kind: String, Sendable { case toSort, automations, alreadyInPhotos, duplicates, similar, review, backup, iCloud }
+    public enum Kind: String, Sendable { case toSort, automations, alreadyInPhotos, duplicates, similar, review, backup, iCloud, homeMac }
     public var id: Kind { kind }
     public let kind: Kind
     public let title: String
@@ -85,6 +87,10 @@ public enum TodayCards {
             out.append(TodayCard(kind: .review, title: "\(size(i.reviewBytes)) parked in Review",
                                  detail: "\(plural(i.reviewCount, "file waits", "files wait")) for you to restore it or move it to the Trash.",
                                  button: "Open Review", target: .review))
+        }
+        if let line = i.homeMacLine {
+            out.insert(TodayCard(kind: .homeMac, title: line, detail: "Your home Mac keeps the library and its backup pool.",
+                                 button: "Two Macs", target: .oneLibrary), at: 0)
         }
         if i.iCloudReliefBytes >= 1_000_000_000 {
             out.append(TodayCard(kind: .iCloud, title: "\(size(i.iCloudReliefBytes)) could leave iCloud",

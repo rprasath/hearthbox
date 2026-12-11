@@ -280,6 +280,11 @@ final class AppModel: ObservableObject {
     @Published var reliefRemovable = Set<String>()
     var reliefAssetsByID: [String: ReliefAsset] = [:]
     var reliefTask: Task<Void, Never>?
+    /// Multiple Macs: the merged shared state, other Macs, requests, and pool drives of another Mac.
+    @Published var sharedMerged: [String: SharedEntry] = [:]
+    @Published var sharedProblem: String?
+    @Published var foreignPoolDrives: [(volume: VolumeFacts, mac: String)] = []
+    let sharedClock = HybridClock(mac: MacID.current())
     var driveObservers: [NSObjectProtocol] = []
     var lastPoolNotice = Date.distantPast
 
@@ -911,9 +916,12 @@ final class AppModel: ObservableObject {
     /// Applies the plan, or only `moves` when the user unticked some folders or files in the preview.
     func confirmPlan(_ plan: PendingPlan, moves chosen: [PlannedMove]? = nil) {
         pendingPlan = nil
-        let moves = chosen ?? plan.moves, newRoot = plan.newRoot, then = plan.then
-        let label = chosen == nil || chosen?.count == plan.moves.count ? plan.label : plan.label + " (\(moves.count) of \(plan.moves.count))"
-        guard !moves.isEmpty else { lastMessage = "Nothing changed: every file was unticked."; return }
+        let picked = chosen ?? plan.moves, newRoot = plan.newRoot, then = plan.then
+        let label = chosen == nil || chosen?.count == plan.moves.count ? plan.label : plan.label + " (\(picked.count) of \(plan.moves.count))"
+        guard !picked.isEmpty else { lastMessage = "Nothing changed: every file was unticked."; return }
+        // Folders another Mac looks after: sent there as a request.
+        let moves = splitByOwner(picked, label: label)
+        guard !moves.isEmpty else { return }
         activity = "Changing files…"
         let index = self.index
         Task.detached {

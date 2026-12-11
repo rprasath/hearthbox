@@ -5,6 +5,7 @@ import SwiftUI
 extension AppModel {
     /// Records which drive each library and backup folder is on, then counts copies per file.
     func refreshProtection() {
+        findForeignPoolDrives()
         migrateBackupFoldersToPoolOnce()
         reloadPool()
         let index = self.index
@@ -74,6 +75,7 @@ struct ProtectionView: View {
                 header
                 if let r = model.protection, r.total > 0 {
                     groups(r)
+                    ForeignPoolDrives()
                     PoolSection()
                     drives
                     if !r.oneCopyFolders.isEmpty { oneCopy(r) }
@@ -328,6 +330,31 @@ extension AppModel {
                 self.refreshProtection()
                 self.post(Notices.backupFinished(copied: total, checked: final.verified, failed: bad))
             }
+        }
+    }
+}
+
+/// Pool drives of another Mac plugged in here: Hearthbox asks before writing to them.
+struct ForeignPoolDrives: View {
+    @EnvironmentObject var model: AppModel
+    @State private var adding: VolumeFacts?
+
+    var body: some View {
+        ForEach(model.foreignPoolDrives, id: \.volume.volumeUUID) { d in
+            HStack {
+                Label("\(d.volume.name) is in the backup pool of \(model.macName(d.mac)). Hearthbox won't write to it here.", systemImage: "externaldrive.badge.questionmark")
+                Spacer()
+                Button("Use It on This Mac Too…") { adding = d.volume }
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.12)))
+        }
+        .confirmationDialog("Add \(adding?.name ?? "") to this Mac's pool too?", isPresented: Binding(get: { adding != nil }, set: { if !$0 { adding = nil } }),
+                            titleVisibility: .visible, presenting: adding) { v in
+            Button("Add to This Mac's Pool") { model.addPoolDrive(v); model.findForeignPoolDrives() }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Both Macs will put copies on it, each in its own folder. It counts as one drive for each.")
         }
     }
 }

@@ -28,6 +28,7 @@ struct OneLibraryView: View {
                     safeToClearSection
                 }
                 TwoMacsSection()
+                SharedMacsSection()
             }
             .padding(24)
             .frame(maxWidth: 860, alignment: .leading)
@@ -263,5 +264,127 @@ struct TwoMacsSection: View {
             Text("Coming later: older files will be removed from this Mac only once the home Mac confirms they are in its library with a second copy in its pool.")
                 .font(.caption).foregroundStyle(.secondary)
         }
+    }
+}
+
+/// "Share with my other Macs": the family passphrase, the other Macs, who looks after which
+/// folder, requests between Macs, and Take Over for a retired Mac.
+struct SharedMacsSection: View {
+    @EnvironmentObject var model: AppModel
+    @State private var asking = false
+    @State private var rotating = false
+    @State private var retire: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Share with my other Macs").font(.headline)
+            Text("Macs signed in to the same Apple Account share family profiles, rules, topics, History, pool drives and protection through iCloud Drive, encrypted with a family passphrase. Indexes and files are not shared. Each folder is looked after by one Mac; changes another Mac approves there are sent to it as requests.")
+                .font(.callout).foregroundStyle(.secondary)
+            Toggle("Share with my other Macs", isOn: Binding(get: { model.config.homeMac.sharing }, set: { on in
+                if on { asking = true } else { model.stopSharing() }
+            }))
+            if let p = model.sharedProblem {
+                HStack {
+                    Label(p, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    Button("Enter Passphrase…") { asking = true }
+                }
+            }
+            if model.config.homeMac.sharing {
+                macs
+                owners
+                requests
+                Button("Change Family Passphrase…") { rotating = true }
+            }
+        }
+        .sheet(isPresented: $asking) {
+            PassphraseSheet(title: "Family passphrase", note: "Use the same passphrase on each Mac. It never leaves this Mac; only a key made from it is kept, in the Keychain.") { pass in
+                model.startSharing(passphrase: pass)
+            }
+        }
+        .sheet(isPresented: $rotating) {
+            PassphraseSheet(title: "New family passphrase", note: "Your other Macs will ask for the new passphrase.") { pass in
+                model.rotatePassphrase(pass)
+            }
+        }
+        .confirmationDialog("Take over from \(retire.map { model.macName($0) } ?? "")?", isPresented: Binding(get: { retire != nil }, set: { if !$0 { retire = nil } }),
+                            titleVisibility: .visible, presenting: retire) { mac in
+            Button("Take Over") { model.takeOver(mac) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("This Mac will look after every folder and drive the other Mac looked after. Do this only when that Mac is retired or gone.")
+        }
+    }
+
+    private var macs: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(model.otherMacStatuses.sorted { $0.value.name < $1.value.name }, id: \.key) { id, s in
+                HStack {
+                    Image(systemName: s.role == .home ? "desktopcomputer" : "laptopcomputer")
+                    Text(s.name).bold()
+                    Text("seen \(s.seen.formatted(.relative(presentation: .named)))").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Take Over…") { retire = id }
+                }
+            }
+            if model.otherMacStatuses.isEmpty { Text("No other Mac has joined yet.").foregroundStyle(.secondary) }
+        }
+    }
+
+    private var owners: some View {
+        DisclosureGroup("Who looks after which folder") {
+            ForEach(model.sharedOwners.sorted { $0.key < $1.key }, id: \.key) { folder, mac in
+                HStack {
+                    Text(folder).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Text(mac == MacID.current() ? "This Mac" : model.macName(mac)).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var requests: some View {
+        let all = ChangeRequests.all(model.sharedMerged)
+        return DisclosureGroup("Requests between Macs (\(all.filter { $0.1 == .waiting }.count) waiting)") {
+            ForEach(all, id: \.0.id) { r, status in
+                HStack {
+                    Text(r.label)
+                    Text("from \(r.fromName) to \(model.macName(r.owner))").foregroundStyle(.secondary)
+                    Spacer()
+                    Text(status.rawValue.capitalized).foregroundStyle(status == .done ? .green : status == .waiting ? .orange : .red)
+                }
+            }
+        }
+    }
+}
+
+struct PassphraseSheet: View {
+    let title: String
+    let note: String
+    let submit: (String) -> String?
+    @Environment(\.dismiss) private var dismiss
+    @State private var first = ""
+    @State private var second = ""
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.headline)
+            Text(note).font(.callout).foregroundStyle(.secondary)
+            SecureField("Passphrase", text: $first)
+            SecureField("Again", text: $second)
+            if let error { Text(error).foregroundStyle(.red) }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                Button("OK") {
+                    guard first.count >= 8 else { error = "Use at least 8 characters (a few words is best)."; return }
+                    guard first == second else { error = "The two don't match."; return }
+                    if let e = submit(first) { error = e } else { dismiss() }
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
     }
 }

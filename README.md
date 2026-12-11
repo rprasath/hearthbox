@@ -304,6 +304,30 @@ Safety & Setup > iCloud space frees iCloud storage without losing anything.
   and Messages attachments are not visible to apps: the screen links to iCloud settings for them.
 - Once a month Hearthbox suggests it when a gigabyte or more could go; Today shows a card.
 
+## Multiple Macs
+
+Two or more Macs signed in to the same Apple Account can share one family library
+(Safety & Setup > One library > Share with my other Macs).
+
+- **What is shared**: family profiles, Automations rules, the topic list, History entries, pool
+  drives, protection status and a heartbeat. File indexes and files are never shared; each Mac
+  keeps its own index.
+- **How**: each Mac appends entries to its own log in `iCloud Drive/Hearthbox/<mac-id>/`, sealed
+  with ChaCha20-Poly1305. The key comes from a family passphrase (PBKDF2-SHA256, then HKDF) and is
+  kept in the Keychain; the passphrase itself is not stored. A wrong passphrase is refused and reads
+  nothing. Changing the passphrase re-encrypts this Mac's entries; the other Macs ask for the new
+  one. When two Macs change the same thing, the newer change wins on both (hybrid logical clock).
+- **Folder owners**: each folder and drive is looked after by one Mac. The home Mac looks after the
+  library, the pool drives, iCloud Drive and synced Desktop & Documents; a companion its own
+  folders. Only the owner moves, renames or backs up there; other Macs can view, search and
+  approve, and what they approve is sent to the owner as a request (both Macs show its status).
+  Automatic rules act only in folders this Mac looks after.
+- **Take over**: when a Mac is retired, another one takes over its folders after you confirm.
+- **Companion's Today**: "Last checked on Mac mini 3 hours ago: all files have two copies", or how
+  many files are on the MacBook only, not sent home yet.
+- **Pool drives on the wrong Mac**: each pool drive remembers its Mac. Plugged into another Mac,
+  Hearthbox does not write to it unless you add it there too.
+
 ## Two-phase scanning
 
 1. **Quick scan** (minutes): lists every file with its size, date and photo details (EXIF date, size, GPS). The
@@ -383,7 +407,7 @@ Requires macOS 14+ and Xcode 16+ (Xcode 26 for Apple Intelligence). Build with X
 ```sh
 swift test             # core engine tests
 swift run Hearthbox    # run the app
-scripts/make-app.sh    # dist/Hearthbox.app + Hearthbox-<version>.zip + .dmg (VERSION=0.4.0 to override)
+scripts/make-app.sh    # dist/Hearthbox.app + Hearthbox-<version>.zip + .dmg (VERSION=1.0.0 to override)
 ```
 
 Releases: pushing a tag `v*` runs `.github/workflows/release.yml`, which tests, builds and attaches the zip and DMG
@@ -400,14 +424,16 @@ To install, copy `dist/Hearthbox.app` to `/Applications`. `ORGANIZER_DATA_DIR` s
 - `Sources/OrganizerCore`: index (SQLite), scanner, fingerprints, duplicate finder, events, documents AI,
   backup engine, file mover with undo. No UI; fully unit tested.
 - `Sources/Organizer`: SwiftUI app (setup, library, viewer, people, family, duplicates, documents, clean-up,
-  disk space, backup).
+  disk space, protection and the backup pool, one library, iCloud space, multiple Macs).
 
 App data lives in `~/Library/Application Support/Hearthbox/` (`index.sqlite`, `config.json`). The app used to be
 called Organizer: on first launch its old `Application Support/Organizer` folder is moved to the new name, so
 nothing is lost. The index upgrades
 itself from earlier versions on first launch (schema version 3 adds family profiles, people in documents, faces
 and tag history; version 4 adds favorites, video lengths, photo scores, similar-shot stacks, family marks,
-albums and place names). Face-grouping data lives in `Faces/` in the same folder.
+albums and place names; 9–13 add scan units, drives, the backup pool, "sent home" and iCloud archive records).
+Face-grouping data lives in `Faces/` in the same folder. With sharing on, `shared-published.json` and
+`shared-extra.json` there remember what this Mac shared.
 
 Thumbnails are cached on disk in `Thumbnails/` (two sizes, 320 and 1024 px, keyed by path, size and change date),
 made in the background newest first, trimmed to 2 GB (least recently seen first) and cleaned when files leave the
@@ -435,7 +461,11 @@ Unit tests never use the data folder: they work on in-memory or temporary databa
 - **Ask** answers on the Mac (Apple Intelligence runs on-device); the export password is never saved; Reminders
   are only added when you choose Add to Reminders.
 - The Apple Photos library is only read, and only when you turn it on. Thumbnails come from what Photos keeps on
-  the Mac; nothing is downloaded from iCloud.
+  the Mac; nothing is downloaded from iCloud, except originals you choose to archive (iCloud space). Hearthbox
+  changes Photos only when you click: an album "Hearthbox: archived", and deleting behind Photos' own
+  confirmation.
+- Sharing with your other Macs is off until you turn it on; what is shared is encrypted with your family
+  passphrase before it reaches iCloud Drive.
 - Documents about tax, health or identity, and any with an ID number in them (PAN, Aadhaar, passport, account
   numbers), are kept **out of Spotlight** by default, where their text would show to anyone at the Mac. They stay
   searchable inside Hearthbox. Settings > Privacy can include them.

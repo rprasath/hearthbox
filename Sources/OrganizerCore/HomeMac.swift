@@ -22,6 +22,9 @@ public struct HomeMacSettings: Codable, Equatable, Sendable {
     /// Companion: the home Mac's shared Inbox folder (as mounted here), and a bookmark to find it again.
     public var inboxPath: String?
     public var inboxBookmark: Data?
+    /// "Share with my other Macs": the family key lives in the Keychain, this is only the switch.
+    public var sharing = false
+    public var sharingEpoch = 1
     public init() {}
 }
 
