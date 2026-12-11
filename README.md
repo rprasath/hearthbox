@@ -278,6 +278,32 @@ Safety & Setup > One library gathers one best copy of everything into one librar
   iCloud Drive/Hearthbox; while another Mac's heartbeat is under 10 minutes old, automatic rules only
   suggest.
 
+## iCloud space
+
+Safety & Setup > iCloud space frees iCloud storage without losing anything.
+
+- **What can go**, each with a count and size: large old videos (over 200 MB and a year old by
+  default), bursts and similar shots (the sharpest one with eyes open stays), screenshots and screen
+  recordings older than 90 days, exact duplicates and lower-resolution copies (the best copy stays),
+  forwarded or saved images, photos of other people (no family member found), photos of receipts,
+  bills and IDs, and iCloud Drive files already in the library with two copies. The first four are
+  ticked; forwarded images and photos of other people are for looking through first. Favorites are
+  left out except for large videos.
+- **Archive first.** Originals (with Live Photo videos and edits) are downloaded from iCloud as
+  needed and saved to `<library>/Archive from iCloud/<year>/` with a JSON file holding the date,
+  place, favorite, albums and original name. Hearthbox shows the size first and stops when the
+  library's disk lacks room. Receipts can also be filed into Documents/Receipts as PDF.
+- **Remove only with two copies.** An item can leave Photos only when every archived file is in the
+  library unchanged and has a checked copy on a pool drive. By default Hearthbox only adds such
+  items to the album "Hearthbox: archived" and you delete them in Photos; with that setting off,
+  Photos shows its own confirmation. Deleted items stay in Recently Deleted for 30 days before
+  iCloud frees the space. iCloud Drive files go to the Trash, and History can undo it.
+- **Lighter copies** (off by default): a 1080p HEVC copy of a family video replaces it in Photos
+  with the same date, place and favorite; it loses album membership and edits.
+- Analysis uses the photos' local thumbnails on this Mac; nothing is sent anywhere. iPhone backups
+  and Messages attachments are not visible to apps: the screen links to iCloud settings for them.
+- Once a month Hearthbox suggests it when a gigabyte or more could go; Today shows a card.
+
 ## Two-phase scanning
 
 1. **Quick scan** (minutes): lists every file with its size, date and photo details (EXIF date, size, GPS). The

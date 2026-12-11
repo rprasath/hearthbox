@@ -2,7 +2,7 @@ import Foundation
 
 /// What a Hearthbox notification says, and when one is due. The app posts them; the rules here are tested.
 public struct Notice: Equatable, Sendable {
-    public enum Kind: String, Sendable { case backupFinished, backupFailed, automation, backupOverdue, importantDate, poolDriveMissing }
+    public enum Kind: String, Sendable { case backupFinished, backupFailed, automation, backupOverdue, importantDate, poolDriveMissing, iCloudRelief }
     public var kind: Kind
     public var title: String
     public var body: String
@@ -39,6 +39,20 @@ public enum Notices {
         let name = drives.count == 1 ? "\u{201C}\(first)\u{201D}" : "your pool drives"
         return Notice(kind: .poolDriveMissing, title: "Plug in \(name)",
                       body: "\(waiting.formatted()) file\(waiting == 1 ? " waits" : "s wait") for a second copy on \(name).", target: .protection)
+    }
+
+    /// The monthly iCloud suggestion ("14 GB of videos from last year are ready to archive").
+    public static func iCloudRelief(_ c: [ReliefCategory: [ReliefItem]]) -> Notice? {
+        let ticked = ReliefCategory.allCases.filter(\.onByDefault)
+        let total = ticked.reduce(Int64(0)) { $0 + ICloudRelief.total(c[$1] ?? []) }
+        guard total >= 1_000_000_000 else { return nil }
+        let videos = ICloudRelief.total(c[.largeOldVideos] ?? [])
+        let gb = ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+        let title = videos * 2 > total ? "\(ByteCountFormatter.string(fromByteCount: videos, countStyle: .file)) of old videos are ready to archive"
+                                       : "\(gb) could leave iCloud"
+        return Notice(kind: .iCloudRelief, title: title,
+                      body: "Archive them to your library and backup pool, then free the space in iCloud. Nothing is removed without two copies.",
+                      target: .iCloudSpace)
     }
 
     public static func backupFailed(_ reason: String) -> Notice {

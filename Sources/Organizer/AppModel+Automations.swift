@@ -21,6 +21,7 @@ extension AppModel {
         i.cloudOnly = cloudOnlyCount
         i.inboxSuggestions = inboxSuggestions.count
         i.alreadyInPhotos = config.includeApplePhotos ? alreadyInPhotos.count : 0
+        i.iCloudReliefBytes = ReliefCategory.allCases.filter(\.onByDefault).reduce(Int64(0)) { $0 + ICloudRelief.total(reliefItems[$1] ?? []) }
         return i
     }
 
@@ -48,7 +49,7 @@ extension AppModel {
     func startInboxTimer() {
         inboxTimer?.invalidate()
         inboxTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.checkInbox(); self?.sendHomeIfDue() }
+            Task { @MainActor in self?.checkInbox(); self?.sendHomeIfDue(); self?.monthlyReliefCheck() }
         }
         scheduleInboxCheck(after: 5)
     }

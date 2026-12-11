@@ -272,6 +272,14 @@ final class AppModel: ObservableObject {
     /// Other Macs working on the shared folders right now (their heartbeat is under 10 minutes old).
     @Published var otherMacs: [Heartbeat.Beat] = []
     var heartbeatTimer: Timer?
+    /// iCloud relief: candidates per category, archived items, and what is running.
+    @Published var reliefItems: [ReliefCategory: [ReliefItem]] = [:]
+    @Published var reliefArchived: [String: ArchivedItem] = [:]
+    @Published var reliefStatus: String?
+    @Published var reliefAnalysisLeft = 0
+    @Published var reliefRemovable = Set<String>()
+    var reliefAssetsByID: [String: ReliefAsset] = [:]
+    var reliefTask: Task<Void, Never>?
     var driveObservers: [NSObjectProtocol] = []
     var lastPoolNotice = Date.distantPast
 

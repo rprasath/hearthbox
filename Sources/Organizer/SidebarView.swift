@@ -110,6 +110,8 @@ private struct SidebarList: View, Equatable {
                     .help("Does every file have a second copy on another drive? Backup is here too.")
                 row("One library", "square.stack.3d.up", .oneLibrary)
                     .help("Gather one copy of everything into one library, then clear the old copies safely")
+                row("iCloud space", "icloud.and.arrow.down", .iCloudSpace)
+                    .help("Free iCloud space: archive old videos, bursts and screenshots to your library first")
                 row("Automations", "wand.and.stars", .automations, badge: badges.automations)
                     .help("Rules that file new downloads and documents for you")
                 row("Review", "tray.2", .review)

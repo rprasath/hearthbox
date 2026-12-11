@@ -17,6 +17,8 @@ public struct TodayInputs: Sendable {
     public var inboxSuggestions = 0
     /// Folder photos also in the Apple Photos library.
     public var alreadyInPhotos = 0
+    /// What iCloud relief would free with the categories ticked by default.
+    public var iCloudReliefBytes: Int64 = 0
     public init() {}
 }
 
@@ -83,6 +85,11 @@ public enum TodayCards {
             out.append(TodayCard(kind: .review, title: "\(size(i.reviewBytes)) parked in Review",
                                  detail: "\(plural(i.reviewCount, "file waits", "files wait")) for you to restore it or move it to the Trash.",
                                  button: "Open Review", target: .review))
+        }
+        if i.iCloudReliefBytes >= 1_000_000_000 {
+            out.append(TodayCard(kind: .iCloud, title: "\(size(i.iCloudReliefBytes)) could leave iCloud",
+                                 detail: "Old videos, bursts, screenshots and duplicates: archived to your library and backup pool first, then removed from iCloud.",
+                                 button: "Free iCloud Space", target: .iCloudSpace))
         }
         if i.cloudOnly > 0 {
             out.append(TodayCard(kind: .iCloud, title: plural(i.cloudOnly, "file is only in iCloud", "files are only in iCloud"),

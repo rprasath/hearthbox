@@ -124,6 +124,7 @@ struct MainView: View {
             case .documentDuplicates: DuplicatesView(scope: .documents).id(DuplicateScope.documents)
             case .protection: ProtectionView()
             case .oneLibrary: OneLibraryView()
+            case .iCloudSpace: ICloudSpaceView()
             case .backup: BackupView()
             case .people: PeopleView()
             case .cleanup: CleanupView()
