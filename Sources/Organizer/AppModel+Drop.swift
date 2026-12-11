@@ -12,15 +12,15 @@ extension AppModel {
             return
         }
         let index = self.index
-        let photoRoot = config.photoLibraryRoot, documentRoot = config.documentLibraryRoot
+        let photoRoot = config.photoLibraryRoot, documentRoot = config.documentLibraryRoot, videoRoot = config.videoLibraryRoot
         let layout = config.photoLayout, events = config.eventNames, rename = config.renamePhotosByDate
-        let newRoot = config.organizeMode == .libraryFolder ? config.libraryPath : nil
+        let newRoots = libraryNewRoots
         activity = "Looking at \(urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) items")…"
         Task.detached(priority: .userInitiated) {
             let found = DropSort.expand(urls)
             let files = found.compactMap { url in (try? index.file(at: url.standardizedFileURL.path)) ?? DropSort.describe(url) }
             let moves = DropSort.plan(files, analyses: (try? index.analyses()) ?? [:], photoRoot: photoRoot, documentRoot: documentRoot,
-                                      layout: layout, eventNames: events, renameByDate: rename)
+                                      videoRoot: videoRoot, layout: layout, eventNames: events, renameByDate: rename)
             let skipped = found.count - moves.count
             await MainActor.run {
                 self.activity = nil
@@ -30,7 +30,7 @@ extension AppModel {
                     return
                 }
                 self.applyMoves(moves, title: "Sort these into your library",
-                                label: "Sorted \(moves.count) dropped file\(moves.count == 1 ? "" : "s")", newRoot: newRoot)
+                                label: "Sorted \(moves.count) dropped file\(moves.count == 1 ? "" : "s")", newRoots: newRoots)
                 if skipped > 0 { self.lastMessage = "\(skipped) already in place or not a photo, video or document." }
             }
         }

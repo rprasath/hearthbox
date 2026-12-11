@@ -24,8 +24,8 @@ struct ICloudSpaceView: View {
                         Button("Open Privacy Settings") { NSWorkspace.shared.open(ApplePhotosLibrary.privacySettingsURL) }
                     }
                 }
-                if model.config.libraryPath == nil {
-                    Label("Choose a library folder first (One library), so archived items have a home.", systemImage: "exclamationmark.triangle")
+                if model.config.photoLibraryRoot == nil {
+                    Label("Choose where your library keeps photos and videos first (One library), so archived items have a home.", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
                 }
                 if let s = model.reliefStatus { HStack { ProgressView().controlSize(.small); Text(s).foregroundStyle(.secondary) } }
@@ -120,7 +120,7 @@ struct ICloudSpaceView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Button("1. Archive \(toArchive.count.formatted()) to Library…") { confirmArchive = toArchive }
-                    .disabled(toArchive.isEmpty || model.config.libraryPath == nil || model.activity != nil)
+                    .disabled(toArchive.isEmpty || model.config.photoLibraryRoot == nil || model.activity != nil)
                 Button(model.config.relief.onlyFillAlbum ? "2. Add \(ready.count.formatted()) to \u{201C}\(ICloudRelief.albumName)\u{201D}" : "2. Remove \(ready.count.formatted()) from iCloud…") {
                     model.removeRelief(ready)
                 }

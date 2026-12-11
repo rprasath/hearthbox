@@ -125,14 +125,7 @@ struct OrganizeChoices: View {
         }
         .pickerStyle(.radioGroup)
         if model.config.organizeMode == .libraryFolder {
-            LabeledContent("Library folder") {
-                HStack {
-                    Text(model.config.libraryPath.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "Not chosen yet")
-                        .foregroundStyle(model.config.libraryPath == nil ? .secondary : .primary)
-                        .lineLimit(1).truncationMode(.middle)
-                    Button("Choose…") { model.pickLibraryFolder() }
-                }
-            }
+            LibraryBaseRows()
         }
         Picker("Arrange photos and videos", selection: $model.config.photoLayout) {
             Text("By year and month").tag(PhotoLayout.byYear)
@@ -274,6 +267,12 @@ private struct BackupSettings: View {
                 Toggle("Back up every file in my folders, not only photos, videos and documents", isOn: $model.config.backupAllFiles)
                 Text("System, app, cache and hidden folders are still left out, as when Hearthbox scans.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Library files only in iCloud") {
+                Text("When a library folder is in iCloud with Optimize Mac Storage on, some files are only in iCloud. Hearthbox downloads them a few at a time, keeping 10 GB free, so the backup pool can copy them.")
+                    .font(.callout).foregroundStyle(.secondary)
+                Toggle("Also download photos and videos larger than \(Int(model.config.pool.iCloudMediaLimitMB)) MB", isOn: $model.config.pool.downloadLargeFromICloud)
+                Stepper("Warn when more than \(Int(model.config.pool.iCloudWarnGB)) GB would go into iCloud", value: $model.config.pool.iCloudWarnGB, in: 1...200, step: 1)
             }
             Section("Second backup place") {
                 ForEach(model.config.extraBackupFolders, id: \.self) { p in

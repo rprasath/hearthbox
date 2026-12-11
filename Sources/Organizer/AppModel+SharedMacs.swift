@@ -95,7 +95,7 @@ extension AppModel {
             out["profile:" + p.name.lowercased()] = SharedJSON.string(q)
         }
         let drives = poolMembers.map(\.mountPath).filter { !$0.isEmpty }
-        for (folder, mac) in FolderOwners.defaults(me: me, role: config.homeMac.role, library: config.libraryPath, drives: drives,
+        for (folder, mac) in FolderOwners.defaults(me: me, role: config.homeMac.role, libraries: config.libraryRoots, drives: drives,
                                                    home: homePath, ownFolders: config.folders.map(\.path)) {
             out[FolderOwners.prefix + folder] = SharedJSON.string(mac)
         }

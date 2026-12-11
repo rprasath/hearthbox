@@ -98,7 +98,7 @@ public struct CleanupScanner: Sendable {
     /// year/month, screenshots into Screenshots/<year>, documents into "Needs your call" for the
     /// AI to suggest a topic. Installers and other files are left out.
     public static func libraryMoves(_ items: [CleanupCandidate], photoRoot: String?, documentRoot: String?,
-                                    calendar: Calendar = .current) -> [PlannedMove] {
+                                    videoRoot: String? = nil, calendar: Calendar = .current) -> [PlannedMove] {
         let ym = DateFormatter(); ym.dateFormat = "yyyy-MM"; ym.calendar = calendar; ym.timeZone = calendar.timeZone
         var taken = Set<String>()
         return items.compactMap { c in
@@ -107,7 +107,8 @@ public struct CleanupScanner: Sendable {
             switch (c.kind, c.fileKind) {
             case (.oldInstaller, _): folder = nil
             case (.screenshot, _): folder = photoRoot.map { "\($0)/Screenshots/\(year)" }
-            case (_, .photo), (_, .video): folder = photoRoot.map { "\($0)/\(year)/\(ym.string(from: c.modified))" }
+            case (_, .photo): folder = photoRoot.map { "\($0)/\(year)/\(ym.string(from: c.modified))" }
+            case (_, .video): folder = (videoRoot ?? photoRoot).map { "\($0)/\(year)/\(ym.string(from: c.modified))" }
             case (_, .document): folder = documentRoot.map { "\($0)/\(Topics.needsYourCall)" }
             default: folder = nil
             }

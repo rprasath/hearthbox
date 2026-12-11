@@ -336,9 +336,15 @@ public enum ArchiveError: Error, Equatable {
 public struct ReliefArchive: Sendable {
     public let index: FileIndex
     public let libraryRoot: String
-    public init(index: FileIndex, libraryRoot: String) { self.index = index; self.libraryRoot = libraryRoot }
+    /// Since 1.1: videos are archived into the Videos base, photos into the Photos base.
+    public let videoRoot: String
+    public init(index: FileIndex, libraryRoot: String) { self.index = index; self.libraryRoot = libraryRoot; self.videoRoot = libraryRoot }
+    public init(index: FileIndex, photoRoot: String, videoRoot: String?) {
+        self.index = index; self.libraryRoot = photoRoot; self.videoRoot = videoRoot ?? photoRoot
+    }
 
     public var archiveRoot: String { libraryRoot + "/" + ICloudRelief.archiveFolder }
+    public func archiveRoot(isVideo: Bool) -> String { (isVideo ? videoRoot : libraryRoot) + "/" + ICloudRelief.archiveFolder }
 
     public func archived() throws -> [String: ArchivedItem] {
         var out: [String: ArchivedItem] = [:]
@@ -359,12 +365,21 @@ public struct ReliefArchive: Sendable {
 
     /// Exports each item's original (plus Live Photo video and edits) to "Archive from iCloud/<year>/"
     /// with a sidecar JSON, checks every file, and records it. Refuses when the library's disk lacks room.
-    public func archive(_ items: [ReliefAsset], access: PhotoLibraryWriting, freeBytes: Int64, reserve: Int64 = 2_000_000_000,
+    /// `videoFreeBytes`: free space where videos go, when that is another drive.
+    public func archive(_ items: [ReliefAsset], access: PhotoLibraryWriting, freeBytes: Int64, videoFreeBytes: Int64? = nil,
+                        reserve: Int64 = 2_000_000_000,
                         progress: (@Sendable (Int, Int) -> Void)? = nil, isCancelled: @Sendable () -> Bool = { false }) async throws -> ArchiveReport {
         let done = try archived()
         let todo = items.filter { done[$0.id] == nil }
-        let needed = todo.reduce(Int64(0)) { $0 + $1.size }
-        guard needed + reserve <= freeBytes else { throw ArchiveError.notEnoughSpace(needed: needed + reserve, free: freeBytes) }
+        if let vf = videoFreeBytes {
+            let photos = todo.filter { !$0.isVideo }.reduce(Int64(0)) { $0 + $1.size }
+            let videos = todo.filter(\.isVideo).reduce(Int64(0)) { $0 + $1.size }
+            guard photos + reserve <= freeBytes else { throw ArchiveError.notEnoughSpace(needed: photos + reserve, free: freeBytes) }
+            guard videos == 0 || videos + reserve <= vf else { throw ArchiveError.notEnoughSpace(needed: videos + reserve, free: vf) }
+        } else {
+            let needed = todo.reduce(Int64(0)) { $0 + $1.size }
+            guard needed + reserve <= freeBytes else { throw ArchiveError.notEnoughSpace(needed: needed + reserve, free: freeBytes) }
+        }
         var rep = ArchiveReport()
         let fm = FileManager.default
         let cal = Calendar(identifier: .gregorian)
@@ -372,7 +387,7 @@ public struct ReliefArchive: Sendable {
             if isCancelled() { break }
             progress?(i + 1, todo.count)
             let year = a.created.map { String(cal.component(.year, from: $0)) } ?? "Undated"
-            let dir = archiveRoot + "/" + year
+            let dir = archiveRoot(isVideo: a.isVideo) + "/" + year
             let tmp = URL(fileURLWithPath: dir + "/.organizer-partial-" + UUID().uuidString)
             do {
                 try fm.createDirectory(at: tmp, withIntermediateDirectories: true)

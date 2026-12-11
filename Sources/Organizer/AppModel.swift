@@ -14,7 +14,9 @@ struct PendingPlan: Identifiable {
     let summary: PlanSummary
     let moves: [PlannedMove]
     let label: String
-    let newRoot: String?
+    let newRoots: [String]
+    /// Where the files go and what that takes (drive space, iCloud upload).
+    let sizes: LibraryBases.Preview?
     let then: (() -> Void)?
 }
 
@@ -265,6 +267,8 @@ final class AppModel: ObservableObject {
     @Published var protection: ProtectionReport?
     @Published var poolMembers: [PoolMember] = []
     @Published var poolStatus: PoolStatus?
+    /// Library files only in iCloud, brought down for backup: still waiting (and how many arrived).
+    @Published var libraryCloudWaiting = 0
     /// One library: what is where, and the folders whose files are safe in the library and pool.
     @Published var oneLibraryMeasure: OneLibrary.Measure?
     @Published var safeToClear: [OneLibrary.ClearCandidate] = []
@@ -422,8 +426,7 @@ final class AppModel: ObservableObject {
         panel.message = "Choose where your organized library should live"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         if url.startAccessingSecurityScopedResource() { accessedURLs.append(url) }
-        config.libraryPath = url.standardizedFileURL.path
-        saveConfig()
+        setLibraryFolder(url.standardizedFileURL.path)
     }
 
     private func resolveBookmarks() {
@@ -767,10 +770,11 @@ final class AppModel: ObservableObject {
     func organizePhotos() {
         guard let root = config.photoLibraryRoot else { lastMessage = "Choose a library folder first."; return }
         // Videos go with the photos, by the same dates. A Live Photo's movie follows its photo.
-        let moves = PhotoOrganizer.plan(photos + videos, layout: config.photoLayout, libraryRoot: root, eventNames: config.eventNames,
-                                        renameByDate: config.renamePhotosByDate)
+        // With a Videos base, videos go there (same dates); a Live Photo's movie stays with its photo.
+        let moves = PhotoOrganizer.plan(photos + videos, layout: config.photoLayout, libraryRoot: root, videoRoot: config.videoLibraryRoot,
+                                        eventNames: config.eventNames, renameByDate: config.renamePhotosByDate)
         applyMoves(moves, title: "Organize photos and videos", label: "Organized photos and videos",
-                   newRoot: config.organizeMode == .libraryFolder ? config.libraryPath : nil)
+                   newRoots: libraryNewRoots)
     }
 
     // MARK: Duplicates
@@ -896,7 +900,7 @@ final class AppModel: ObservableObject {
                                            personNames: personNames, tagInFinder: config.tagDocumentsInFinder)
         let movedIDs = Set(moves.map(\.from))
         applyMoves(moves, title: "Sort documents", label: "Sorted \(moves.count) documents",
-                   newRoot: config.organizeMode == .libraryFolder ? config.libraryPath : nil) { [weak self] in
+                   newRoots: libraryNewRoots) { [weak self] in
             self?.documentSuggestions.removeAll { movedIDs.contains($0.id) }
         }
     }
@@ -905,18 +909,25 @@ final class AppModel: ObservableObject {
 
     /// Shows the plan preview; nothing changes until the user confirms it.
     func applyMoves(_ moves: [PlannedMove], title: String = "Review changes", label: String,
-                            newRoot: String? = nil, then: (() -> Void)? = nil) {
+                    newRoot: String? = nil, then: (() -> Void)? = nil) {
+        applyMoves(moves, title: title, label: label, newRoots: newRoot.map { [$0] } ?? [], then: then)
+    }
+
+    /// Moves into the library join the base that holds them (`newRoots`).
+    func applyMoves(_ moves: [PlannedMove], title: String = "Review changes", label: String,
+                    newRoots: [String], then: (() -> Void)? = nil) {
         // Live Photos, RAW+JPEG pairs and sidecars (.aae, .xmp) move and rename as one.
         let moves = AssetGroups.expand(moves)
         guard !moves.isEmpty else { lastMessage = "Nothing to change."; return }
         let summary = PlanSummary.make(moves, libraryRoot: config.libraryPath)
-        pendingPlan = PendingPlan(title: title, summary: summary, moves: moves, label: label, newRoot: newRoot, then: then)
+        pendingPlan = PendingPlan(title: title, summary: summary, moves: moves, label: label, newRoots: newRoots,
+                                  sizes: movePreview(moves), then: then)
     }
 
     /// Applies the plan, or only `moves` when the user unticked some folders or files in the preview.
     func confirmPlan(_ plan: PendingPlan, moves chosen: [PlannedMove]? = nil) {
         pendingPlan = nil
-        let picked = chosen ?? plan.moves, newRoot = plan.newRoot, then = plan.then
+        let picked = chosen ?? plan.moves, newRoots = plan.newRoots, then = plan.then
         let label = chosen == nil || chosen?.count == plan.moves.count ? plan.label : plan.label + " (\(picked.count) of \(plan.moves.count))"
         guard !picked.isEmpty else { lastMessage = "Nothing changed: every file was unticked."; return }
         // Folders another Mac looks after: sent there as a request.
@@ -925,7 +936,7 @@ final class AppModel: ObservableObject {
         activity = "Changing files…"
         let index = self.index
         Task.detached {
-            let report = try? FileMover(index: index).apply(moves, newRoot: newRoot, label: label)
+            let report = try? FileMover(index: index).apply(moves, newRoots: newRoots, label: label)
             await MainActor.run {
                 self.activity = nil
                 self.lastUndoBatch = report?.batch
@@ -1054,10 +1065,11 @@ final class AppModel: ObservableObject {
     }
 
     func sortCleanupIntoLibrary(_ items: [CleanupCandidate]) {
-        let moves = CleanupScanner.libraryMoves(items, photoRoot: config.photoLibraryRoot, documentRoot: config.documentLibraryRoot)
+        let moves = CleanupScanner.libraryMoves(items, photoRoot: config.photoLibraryRoot, documentRoot: config.documentLibraryRoot,
+                                                videoRoot: config.videoLibraryRoot)
         let moved = Set(moves.map(\.from))
         applyMoves(moves, title: "Sort into library", label: "Sorted \(moves.count) files into your library",
-                   newRoot: config.organizeMode == .libraryFolder ? config.libraryPath : nil) { [weak self] in
+                   newRoots: libraryNewRoots) { [weak self] in
             self?.cleanupCandidates.removeAll { moved.contains($0.id) }
         }
     }

@@ -58,15 +58,16 @@ public enum DropSort {
     /// their AI topic when it was read and is clear, else "Needs your call" (the AI suggests one
     /// later in To sort). Files already in place are left out.
     public static func plan(_ files: [IndexedFile], analyses: [String: DocumentAnalysis], photoRoot: String?, documentRoot: String?,
+                            videoRoot: String? = nil,
                             layout: PhotoLayout, eventNames: [String: String] = [:], renameByDate: Bool = false,
                             calendar: Calendar = .current) -> [PlannedMove] {
         // Files already inside the library stay where they are (Organize does that job).
-        let roots = [photoRoot, documentRoot].compactMap { $0 }.map { $0.hasSuffix("/") ? $0 : $0 + "/" }
+        let roots = [photoRoot, documentRoot, videoRoot].compactMap { $0 }.map { $0.hasSuffix("/") ? $0 : $0 + "/" }
         let files = files.filter { f in !roots.contains { f.path.hasPrefix($0) } }
         var moves: [PlannedMove] = []
         if let photoRoot {
             let media = files.filter { $0.kind == .photo || $0.kind == .video }
-            moves += PhotoOrganizer.plan(media, layout: layout, libraryRoot: photoRoot, eventNames: eventNames,
+            moves += PhotoOrganizer.plan(media, layout: layout, libraryRoot: photoRoot, videoRoot: videoRoot, eventNames: eventNames,
                                          renameByDate: renameByDate, calendar: calendar)
         }
         if let documentRoot {

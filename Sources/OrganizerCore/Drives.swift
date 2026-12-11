@@ -84,13 +84,17 @@ public enum MacID {
 public struct SystemVolumeProbe: VolumeProbing {
     public let macID: String
     public let home: String
+    /// Desktop and Documents when iCloud syncs them: their files are in iCloud Drive too.
+    public let syncedFolders: [String]
     public init(macID: String = MacID.current(), home: String = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path) {
         self.macID = macID; self.home = home
+        self.syncedFolders = LibraryBases.syncedFolders(home: home)
     }
 
-    /// iCloud Drive and File Provider folders (Google Drive, Dropbox, OneDrive…) count as their service.
-    public static func cloudService(for path: String, home: String) -> String? {
-        if path.hasPrefix(home + "/Library/Mobile Documents/") { return "iCloud Drive" }
+    /// iCloud Drive (also Desktop & Documents when synced) and File Provider folders (Google Drive,
+    /// Dropbox, OneDrive…) count as their service.
+    public static func cloudService(for path: String, home: String, syncedFolders: [String] = []) -> String? {
+        if LibraryBases.isICloud(path, home: home, syncedFolders: syncedFolders) { return "iCloud Drive" }
         let cs = home + "/Library/CloudStorage/"
         if path.hasPrefix(cs) {
             let folder = path.dropFirst(cs.count).split(separator: "/").first.map(String.init) ?? "Cloud"
@@ -100,7 +104,7 @@ public struct SystemVolumeProbe: VolumeProbing {
     }
 
     public func facts(for path: String) -> VolumeFacts? {
-        if let service = Self.cloudService(for: path, home: home) {
+        if let service = Self.cloudService(for: path, home: home, syncedFolders: syncedFolders) {
             return VolumeFacts(volumeUUID: "cloud:" + service, name: service, mountPath: "", physicalID: "cloud:" + service)
         }
         let keys: Set<URLResourceKey> = [.volumeURLKey, .volumeUUIDStringKey, .volumeNameKey, .volumeTotalCapacityKey,
@@ -185,6 +189,12 @@ public enum DriveStore {
     /// Folders on drives that are not plugged in keep their last record.
     public static func refresh(index: FileIndex, sources: [String], libraryPath: String?, backups: [String],
                                probe: VolumeProbing, now: Date = Date()) throws {
+        try refresh(index: index, sources: sources, libraryPaths: libraryPath.map { [$0] } ?? [], backups: backups, probe: probe, now: now)
+    }
+
+    /// `libraryPaths`: the library's bases (and library folder), wherever each is.
+    public static func refresh(index: FileIndex, sources: [String], libraryPaths: [String], backups: [String],
+                               probe: VolumeProbing, now: Date = Date()) throws {
         var roles: [String: DriveRecord.Role] = [:]
         func note(_ path: String, kind: String, role: DriveRecord.Role) throws {
             guard FileManager.default.fileExists(atPath: path) || probe is FakeVolumeProbe, let f = probe.facts(for: path) else { return }
@@ -202,8 +212,8 @@ public enum DriveStore {
                     free=excluded.free, last_seen=excluded.last_seen, role=excluded.role, mount_path=excluded.mount_path, internal=excluded.internal
                 """, [f.volumeUUID, f.name, f.physicalID, f.capacity, f.free, now, best.rawValue, f.mountPath, f.isInternal ? 1 : 0])
         }
-        if let l = libraryPath { try note(l, kind: "source", role: .library) }
-        for s in sources where s != libraryPath { try note(s, kind: "source", role: .source) }
+        for l in libraryPaths { try note(l, kind: "source", role: .library) }
+        for s in sources where !libraryPaths.contains(s) { try note(s, kind: "source", role: .source) }
         for b in backups { try note(b, kind: "backup", role: .pool) }
     }
 

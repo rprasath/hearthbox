@@ -15,7 +15,12 @@ public enum OneLibrary {
     }
 
     public static func place(of path: String, libraryRoot: String?, home: String, volumes: String = "/Volumes") -> Place {
-        if let l = libraryRoot, path == l || path.hasPrefix(l + "/") { return Place(key: "library", name: "Library", kind: .library) }
+        place(of: path, libraryRoots: libraryRoot.map { [$0] } ?? [], home: home, volumes: volumes)
+    }
+
+    /// The library is its bases (Documents, Photos, Videos), wherever each one is.
+    public static func place(of path: String, libraryRoots: [String], home: String, volumes: String = "/Volumes") -> Place {
+        if libraryRoots.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) { return Place(key: "library", name: "Library", kind: .library) }
         if path.hasPrefix(home + "/Library/Mobile Documents/") { return Place(key: "icloud", name: "iCloud Drive", kind: .iCloud) }
         if path.hasPrefix(volumes + "/") {
             let name = path.dropFirst(volumes.count + 1).split(separator: "/").first.map(String.init) ?? "Drive"
@@ -58,19 +63,24 @@ public enum OneLibrary {
     /// Measures by fingerprint. Files without one yet are counted as unique to their place.
     public static func measure(_ files: [IndexedFile], libraryRoot: String?, home: String,
                                libraryFree: Int64, poolUsable: Int64, volumes: String = "/Volumes") -> Measure {
+        measure(files, libraryRoots: libraryRoot.map { [$0] } ?? [], home: home, libraryFree: libraryFree, poolUsable: poolUsable, volumes: volumes)
+    }
+
+    public static func measure(_ files: [IndexedFile], libraryRoots: [String], home: String,
+                               libraryFree: Int64, poolUsable: Int64, volumes: String = "/Volumes") -> Measure {
         var m = Measure(libraryFree: libraryFree, poolUsable: poolUsable)
         var placesBySha: [String: Set<String>] = [:]
         var sizeBySha: [String: Int64] = [:]
         var placeOf: [String: Place] = [:]
         for f in files where !f.sha256.isEmpty {
-            let p = place(of: f.path, libraryRoot: libraryRoot, home: home, volumes: volumes)
+            let p = place(of: f.path, libraryRoots: libraryRoots, home: home, volumes: volumes)
             placeOf[f.path] = p
             placesBySha[f.sha256, default: []].insert(p.key)
             sizeBySha[f.sha256] = f.size
         }
         var byPlace: [String: PlaceMeasure] = [:]
         for f in files {
-            let p = placeOf[f.path] ?? place(of: f.path, libraryRoot: libraryRoot, home: home, volumes: volumes)
+            let p = placeOf[f.path] ?? place(of: f.path, libraryRoots: libraryRoots, home: home, volumes: volumes)
             var pm = byPlace[p.key] ?? PlaceMeasure(place: p)
             pm.files += 1
             pm.bytes += f.size
@@ -102,22 +112,23 @@ public enum OneLibrary {
     /// date, original format, not a messaging-app copy. Photos and videos go in by year (or event),
     /// documents by person and topic. `only` limits it to one place (a drive in the migration wizard).
     public static func plan(_ files: [IndexedFile], libraryRoot: String, photoRoot: String, documentRoot: String,
-                            layout: PhotoLayout, eventGapHours: Double = 8, analyses: [String: (topic: String, person: String?)] = [:],
+                            videoRoot: String? = nil, libraryRoots: [String]? = nil, layout: PhotoLayout, eventGapHours: Double = 8, analyses: [String: (topic: String, person: String?)] = [:],
                             home: String, only placeKey: String? = nil, volumes: String = "/Volumes",
                             listDirectory: (String) -> [String] = AssetGroups.diskListing) -> [PlannedCopy] {
-        let inLibrary = Set(files.filter { place(of: $0.path, libraryRoot: libraryRoot, home: home, volumes: volumes).kind == .library }.map(\.sha256))
+        let libraryRoots = libraryRoots ?? [libraryRoot]
+        let inLibrary = Set(files.filter { place(of: $0.path, libraryRoots: libraryRoots, home: home, volumes: volumes).kind == .library }.map(\.sha256))
         let candidates = files.filter { !$0.sha256.isEmpty && !$0.inCloud && !inLibrary.contains($0.sha256)
-            && place(of: $0.path, libraryRoot: libraryRoot, home: home, volumes: volumes).kind != .library }
+            && place(of: $0.path, libraryRoots: libraryRoots, home: home, volumes: volumes).kind != .library }
         var best: [IndexedFile] = []
         for (_, group) in Dictionary(grouping: candidates, by: \.sha256) {
             // In the wizard, only content that lives on that drive (its best copy may still be elsewhere).
-            if let k = placeKey, !group.contains(where: { place(of: $0.path, libraryRoot: libraryRoot, home: home, volumes: volumes).key == k }) { continue }
+            if let k = placeKey, !group.contains(where: { place(of: $0.path, libraryRoots: libraryRoots, home: home, volumes: volumes).key == k }) { continue }
             if let b = DuplicateFinder.rank(group).first { best.append(b) }
         }
         var out: [PlannedCopy] = []
         var taken = Set<String>()
         let media = best.filter { $0.kind == .photo || $0.kind == .video }
-        for mv in PhotoOrganizer.plan(media, layout: layout, libraryRoot: photoRoot) {
+        for mv in PhotoOrganizer.plan(media, layout: layout, libraryRoot: photoRoot, videoRoot: videoRoot) {
             let dest = FileMover.freePath(mv.to, taken: taken)
             taken.insert(dest)
             let sha = media.first { $0.path == mv.from }?.sha256 ?? ""
@@ -204,11 +215,22 @@ public enum OneLibrary {
     /// the folder stays where it is.
     public static func safeToClear(_ files: [IndexedFile], copies: [String: Int], libraryRoot: String, home: String,
                                    only placeKey: String? = nil, volumes: String = "/Volumes") -> [ClearCandidate] {
-        let inLibrary = Set(files.filter { $0.path.hasPrefix(libraryRoot + "/") }.map(\.sha256))
-        let outside = files.filter { !$0.path.hasPrefix(libraryRoot + "/") && !$0.path.contains("/\(ReviewFolder.name)/") }
-            .filter { placeKey == nil || place(of: $0.path, libraryRoot: libraryRoot, home: home, volumes: volumes).key == placeKey }
+        safeToClear(files, copies: copies, libraryRoots: [libraryRoot], home: home, only: placeKey, volumes: volumes)
+    }
+
+    public static func safeToClear(_ files: [IndexedFile], copies: [String: Int], libraryRoots: [String], home: String,
+                                   only placeKey: String? = nil, volumes: String = "/Volumes") -> [ClearCandidate] {
+        func inLib(_ p: String) -> Bool { libraryRoots.contains { p.hasPrefix($0 + "/") } }
+        let inLibrary = Set(files.filter { inLib($0.path) }.map(\.sha256))
+        let outside = files.filter { !inLib($0.path) && !$0.path.contains("/\(ReviewFolder.name)/") }
+            .filter { placeKey == nil || place(of: $0.path, libraryRoots: libraryRoots, home: home, volumes: volumes).key == placeKey }
         func safe(_ f: IndexedFile) -> Bool { !f.sha256.isEmpty && inLibrary.contains(f.sha256) && (copies[f.sha256] ?? 0) >= 2 }
-        // Folder → all safe?
+        // Folder → all safe? A folder holding a library base is never offered.
+        let protected = Set(libraryRoots.flatMap { r -> [String] in
+            var out: [String] = [], d = r
+            while d.count > 1 { out.append(d); d = (d as NSString).deletingLastPathComponent }
+            return out
+        })
         var allSafe: [String: Bool] = [:]
         var filesIn: [String: [IndexedFile]] = [:]
         for f in outside {
@@ -222,7 +244,7 @@ public enum OneLibrary {
         }
         let safeDirs = allSafe.filter(\.value).map(\.key).sorted()
         var out: [ClearCandidate] = []
-        for d in safeDirs where !safeDirs.contains(where: { d.hasPrefix($0 + "/") }) {
+        for d in safeDirs where !protected.contains(d) && !safeDirs.contains(where: { d.hasPrefix($0 + "/") && !protected.contains($0) }) {
             let fs = filesIn[d] ?? []
             out.append(ClearCandidate(folder: d, files: fs.map(\.path), bytes: fs.reduce(0) { $0 + $1.size }))
         }
@@ -231,8 +253,14 @@ public enum OneLibrary {
 
     /// Library copy (1) plus checked pool copies, per content.
     public static func copiesOutside(poolCopies: [String: Int], files: [IndexedFile], libraryRoot: String) -> [String: Int] {
+        copiesOutside(poolCopies: poolCopies, files: files, libraryRoots: [libraryRoot])
+    }
+
+    public static func copiesOutside(poolCopies: [String: Int], files: [IndexedFile], libraryRoots: [String]) -> [String: Int] {
         var out: [String: Int] = [:]
-        for f in files where f.path.hasPrefix(libraryRoot + "/") && !f.sha256.isEmpty { out[f.sha256] = 1 + (poolCopies[f.sha256] ?? 0) }
+        for f in files where libraryRoots.contains(where: { f.path.hasPrefix($0 + "/") }) && !f.sha256.isEmpty {
+            out[f.sha256] = 1 + (poolCopies[f.sha256] ?? 0)
+        }
         return out
     }
 

@@ -57,9 +57,11 @@ public enum PhotoOrganizer {
 
     /// Where each photo should live under `libraryRoot` for the chosen layout.
     /// `eventNames` lets the user name events ("Goa trip"); unnamed ones use the date.
-    public static func plan(_ photos: [IndexedFile], layout: PhotoLayout, libraryRoot: String,
+    /// With `videoRoot`, videos go there (same year/event folders); a Live Photo's movie stays with its photo.
+    public static func plan(_ photos: [IndexedFile], layout: PhotoLayout, libraryRoot: String, videoRoot: String? = nil,
                             eventNames: [String: String] = [:], renameByDate: Bool = false,
                             calendar: Calendar = .current) -> [PlannedMove] {
+        let livePhotoMovies = videoRoot == nil || videoRoot == libraryRoot ? [] : AssetGroups.companionPaths(in: photos)
         let ym = DateFormatter(); ym.dateFormat = "yyyy-MM"; ym.calendar = calendar; ym.timeZone = calendar.timeZone
         let ymd = DateFormatter(); ymd.dateFormat = "yyyy-MM-dd"; ymd.calendar = calendar; ymd.timeZone = calendar.timeZone
         var taken = Set<String>()
@@ -68,7 +70,8 @@ public enum PhotoOrganizer {
         func add(_ p: IndexedFile, folder: String) {
             // Optional: "IMG_1234.HEIC" -> "2024-12-22 18.14.05.heic" (only for meaningless names).
             let name = renameByDate ? (FileNames.photoName(for: p, calendar: calendar) ?? p.name) : p.name
-            let target = (libraryRoot as NSString).appendingPathComponent(folder + "/" + name)
+            let root = p.kind == .video && !livePhotoMovies.contains(p.path) ? (videoRoot ?? libraryRoot) : libraryRoot
+            let target = (root as NSString).appendingPathComponent(folder + "/" + name)
             if target == p.path { taken.insert(target); return }
             let dest = FileMover.freePath(target, taken: taken)
             taken.insert(dest)

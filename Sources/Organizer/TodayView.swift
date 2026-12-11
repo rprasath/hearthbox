@@ -93,6 +93,7 @@ struct TodayView: View {
         case .backup: "externaldrive.badge.exclamationmark"
         case .iCloud: "icloud"
         case .homeMac: "desktopcomputer"
+        case .libraryPlace: "folder.badge.gearshape"
         }
     }
 
@@ -104,6 +105,7 @@ struct TodayView: View {
         case .review: .gray
         case .iCloud: .teal
         case .homeMac: .green
+        case .libraryPlace: .orange
         }
     }
 }

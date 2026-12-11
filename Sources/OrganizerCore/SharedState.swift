@@ -230,12 +230,17 @@ public enum FolderOwners {
 
     /// The home Mac owns the library, drives, iCloud Drive and synced Desktop & Documents; a companion its own folders.
     public static func defaults(me: String, role: MacRole?, library: String?, drives: [String], home: String, ownFolders: [String]) -> [String: String] {
+        defaults(me: me, role: role, libraries: library.map { [$0] } ?? [], drives: drives, home: home, ownFolders: ownFolders)
+    }
+
+    /// `libraries`: the library's bases (Documents, Photos, Videos), wherever each is.
+    public static func defaults(me: String, role: MacRole?, libraries: [String], drives: [String], home: String, ownFolders: [String]) -> [String: String] {
         var out: [String: String] = [:]
         switch role {
         case .home?:
-            for p in [library].compactMap({ $0 }) + drives + [home + "/Library/Mobile Documents"] { out[p] = me }
+            for p in libraries + drives + [home + "/Library/Mobile Documents"] { out[p] = me }
         case .companion?:
-            for p in ownFolders where !(library.map { p.hasPrefix($0) } ?? false) && !p.hasPrefix(home + "/Library/Mobile Documents") { out[p] = me }
+            for p in ownFolders where !libraries.contains(where: { p.hasPrefix($0) }) && !p.hasPrefix(home + "/Library/Mobile Documents") { out[p] = me }
         case nil:
             break
         }

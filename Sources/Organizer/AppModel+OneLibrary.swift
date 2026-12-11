@@ -8,24 +8,29 @@ extension AppModel {
     func measureOneLibrary() {
         guard !measuring else { return }
         measuring = true
-        let index = self.index, library = config.libraryPath, home = homePath
+        let index = self.index, libraryRoots = config.libraryRoots, home = homePath
         let fill = config.pool.fillLimit
         let members = poolMembers.filter(\.counts)
         let engine = makePoolEngine()
         Task.detached(priority: .userInitiated) {
             let files = (try? index.files()) ?? []
             let probe = SystemVolumeProbe()
-            let libraryFree = probe.facts(for: library ?? home)?.free ?? 0
+            // Free space on each drive that holds a base, counted once per drive.
+            var seen = Set<String>(), libraryFree: Int64 = 0
+            for r in libraryRoots.isEmpty ? [home] : libraryRoots {
+                guard let f = probe.facts(for: LibraryBases.existingAncestor(r)), seen.insert(f.volumeUUID).inserted else { continue }
+                libraryFree += f.free
+            }
             var poolUsable: Int64 = 0
             for m in members {
                 guard let f = probe.facts(for: m.mountPath) else { continue }
                 poolUsable += Int64(Double(f.capacity) * fill)
             }
-            let measure = OneLibrary.measure(files, libraryRoot: library, home: home, libraryFree: libraryFree, poolUsable: poolUsable)
+            let measure = OneLibrary.measure(files, libraryRoots: libraryRoots, home: home, libraryFree: libraryFree, poolUsable: poolUsable)
             var safe: [OneLibrary.ClearCandidate] = []
-            if let library, let engine, let pool = try? engine.verifiedPoolCopies() {
-                let copies = OneLibrary.copiesOutside(poolCopies: pool, files: files, libraryRoot: library)
-                safe = OneLibrary.safeToClear(files, copies: copies, libraryRoot: library, home: home)
+            if !libraryRoots.isEmpty, let engine, let pool = try? engine.verifiedPoolCopies() {
+                let copies = OneLibrary.copiesOutside(poolCopies: pool, files: files, libraryRoots: libraryRoots)
+                safe = OneLibrary.safeToClear(files, copies: copies, libraryRoots: libraryRoots, home: home)
             }
             await MainActor.run {
                 self.oneLibraryMeasure = measure
@@ -37,9 +42,10 @@ extension AppModel {
 
     /// The copies "Copy to the library" would make (all places, or one drive in the wizard).
     func libraryCopyPlan(only placeKey: String? = nil) -> [OneLibrary.PlannedCopy] {
-        guard let library = config.libraryPath, let photoRoot = config.photoLibraryRoot, let docRoot = config.documentLibraryRoot else { return [] }
+        guard let photoRoot = config.photoLibraryRoot, let docRoot = config.documentLibraryRoot, let library = config.libraryRoots.first else { return [] }
         let files = (try? index.files()) ?? []
-        return OneLibrary.plan(files, libraryRoot: library, photoRoot: photoRoot, documentRoot: docRoot, layout: config.photoLayout,
+        return OneLibrary.plan(files, libraryRoot: library, photoRoot: photoRoot, documentRoot: docRoot, videoRoot: config.videoLibraryRoot,
+                               libraryRoots: config.libraryRoots, layout: config.photoLayout,
                                eventGapHours: config.eventGapHours, analyses: documentFolders(), home: homePath, only: placeKey)
     }
 
@@ -53,7 +59,7 @@ extension AppModel {
 
     /// Copies into the library: copy only, each checked, one History batch (Undo trashes the copies).
     func copyToLibrary(_ plan: [OneLibrary.PlannedCopy]) {
-        guard activity == nil, !plan.isEmpty, let library = config.libraryPath else { return }
+        guard activity == nil, !plan.isEmpty, config.hasLibrary else { return }
         let index = self.index
         let n = plan.count
         let label = "Copied \(n.formatted()) file\(n == 1 ? "" : "s") to the library"
@@ -69,7 +75,6 @@ extension AppModel {
                     self.lastMessage = "\(rep.copied.formatted()) files copied to the library (\(ByteCountFormatter.string(fromByteCount: rep.bytes, countStyle: .file))).\(failed) The originals are untouched; History can undo it."
                 }
                 // The new copies are indexed and then copied to the pool, after which their folders become Safe to clear.
-                _ = library
                 self.scanAll()
             }
         }
@@ -93,10 +98,18 @@ extension AppModel {
         panel.prompt = "Use as Library"
         panel.message = "Choose (or create) the folder for your one library, on this Mac or a drive that stays connected"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        config.libraryPath = url.standardizedFileURL.path
-        config.organizeMode = .libraryFolder
-        saveConfig()
+        setLibraryFolder(url.standardizedFileURL.path)
         measureOneLibrary()
+    }
+
+    /// One folder for everything: its Documents, Photos and Videos folders become the three bases.
+    func setLibraryFolder(_ path: String) {
+        config.libraryPath = path
+        config.organizeMode = .libraryFolder
+        config.documentsBase = (path as NSString).appendingPathComponent("Documents")
+        config.photosBase = (path as NSString).appendingPathComponent("Photos")
+        config.videosBase = (path as NSString).appendingPathComponent("Videos")
+        saveConfig()
     }
 
     // MARK: Two Macs

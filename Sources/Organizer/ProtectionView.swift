@@ -10,14 +10,14 @@ extension AppModel {
         reloadPool()
         let index = self.index
         let sources = config.sourceRoots
-        let library = config.libraryPath
+        let library = config.libraryRoots
         let members = poolMembers
         let backups = config.backupPaths + members.filter { FileManager.default.fileExists(atPath: $0.lastRoot) }.map(\.lastRoot)
         let engine = makePoolEngine()
         let missingNoticeDue = Date().timeIntervalSince(lastPoolNotice) > 86400
         Task.detached(priority: .utility) {
             let probe = SystemVolumeProbe()
-            try? DriveStore.refresh(index: index, sources: sources, libraryPath: library, backups: Array(Set(backups)), probe: probe)
+            try? DriveStore.refresh(index: index, sources: sources, libraryPaths: library, backups: Array(Set(backups)), probe: probe)
             // Drive health: SMART where the drive reports it.
             for m in members where FileManager.default.fileExists(atPath: m.lastRoot) && !m.physicalID.hasPrefix("cloud:") {
                 if let smart = SystemVolumeProbe.smartStatus(mountPath: m.mountPath) {
@@ -107,6 +107,11 @@ struct ProtectionView: View {
                 Text(r?.headline ?? "Counting copies…").font(.title2.bold())
                 Text("A file is protected when a copy of it is on a second drive: a backup drive, another disk, or iCloud Drive. Two folders on the same disk count as one.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if let docs = model.baseInfo(.documents), docs.isICloud {
+                    Text("Your Documents folder is in iCloud Drive, which counts as one copy; the backup pool keeps the second."
+                         + (model.libraryCloudWaiting > 0 ? " \(model.libraryCloudWaiting.formatted()) library files are only in iCloud (Optimize Mac Storage): Hearthbox downloads them a few at a time to back them up\(model.config.pool.downloadLargeFromICloud ? "" : ", and photos or videos over \(Int(model.config.pool.iCloudMediaLimitMB)) MB wait until you allow it in Backup settings")." : ""))
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
                 if let r, r.unknownBackupDrives > 0 {
                     Text("\(r.unknownBackupDrives.formatted()) files were backed up before Hearthbox knew which drive that was. Plug the backup drive in once so they count.")
                         .font(.callout).foregroundStyle(.orange)
@@ -237,6 +242,7 @@ extension AppModel {
         e.codeProjects = config.backupCodeProjects
         e.excludedPaths = roots.reduce(into: Set<String>()) { $0.formUnion(config.excludedPaths(whenScanning: $1)) }
             .union([LibraryConfig.supportDirectory.path])
+        e.cloudFetch = libraryCloudFetch()
         return e
     }
 
@@ -259,6 +265,7 @@ extension AppModel {
         // The other-files counts come from the passes that walked the folders; keep the last ones.
         if s.otherFiles == 0, let old = poolStatus { s.otherFiles = old.otherFiles; s.otherFilesOneCopy = max(0, old.otherFilesOneCopy - r.otherCopied) }
         poolStatus = s
+        libraryCloudWaiting = r.cloudWaiting
         queue.pendingPool = max(0, r.status.waitingFiles)
         if !r.drained.isEmpty {
             lastMessage = "\(r.drained.joined(separator: ", ")) left the pool: everything on it now has its copies on other drives."

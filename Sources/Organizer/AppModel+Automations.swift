@@ -22,6 +22,8 @@ extension AppModel {
         i.inboxSuggestions = inboxSuggestions.count
         i.alreadyInPhotos = config.includeApplePhotos ? alreadyInPhotos.count : 0
         i.homeMacLine = homeMacLine
+        i.libraryCloudOnly = libraryCloudWaiting
+        i.mediaBaseInICloud = mediaBaseInICloud
         i.iCloudReliefBytes = ReliefCategory.allCases.filter(\.onByDefault).reduce(Int64(0)) { $0 + ICloudRelief.total(reliefItems[$1] ?? []) }
         return i
     }
@@ -104,10 +106,10 @@ extension AppModel {
         let ownedHere = settled.filter { FolderOwners.canChange($0.move.from, me: me, owners: owners) && FolderOwners.canChange($0.move.to, me: me, owners: owners) }
         guard !ownedHere.isEmpty else { return }
         let label = InboxRules.batchLabel(ownedHere, reviewRoot: config.reviewRoot)
-        let newRoot = config.organizeMode == .libraryFolder ? config.libraryPath : nil
+        let newRoots = libraryNewRoots
         let index = self.index
         Task.detached(priority: .utility) {
-            let report = try? FileMover(index: index).apply(ownedHere.map(\.move), newRoot: newRoot, label: label)
+            let report = try? FileMover(index: index).apply(ownedHere.map(\.move), newRoots: newRoots, label: label)
             await MainActor.run {
                 guard let report, report.moved > 0 else { return }
                 self.lastMessage = label + ". Safety & Setup > History can undo it."
@@ -123,7 +125,7 @@ extension AppModel {
         let paths = Set(moves.map(\.from))
         let n = moves.count
         applyMoves(moves, title: "File new files", label: "Filed \(n) new file\(n == 1 ? "" : "s")",
-                   newRoot: config.organizeMode == .libraryFolder ? config.libraryPath : nil) { [weak self] in
+                   newRoots: libraryNewRoots) { [weak self] in
             self?.inboxSuggestions.removeAll { paths.contains($0.item.path) }
         }
     }

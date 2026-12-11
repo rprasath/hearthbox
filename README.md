@@ -262,7 +262,35 @@ spare room. Files in Downloads and feature-length videos get one copy unless you
 
 ## One library
 
-Safety & Setup > One library gathers one best copy of everything into one library folder.
+Safety & Setup > One library gathers one best copy of everything into one library. The library has
+three folders, each chosen on its own (Settings > General, setup, and the top of One library), each
+shown with its drive, free space and an **iCloud** badge when it syncs to iCloud:
+
+- **Documents** (default `~/Documents`, which syncs through iCloud when Desktop & Documents is on),
+  by person and topic.
+- **Photos** (default a `Hearthbox Photos` folder on the largest connected drive that is not iCloud
+  and not a backup-pool drive, else `~/Pictures/Hearthbox Photos`), by year or event.
+- **Videos** (default `Hearthbox Videos` the same way, else `~/Movies/Hearthbox Videos`). A Live
+  Photo's movie always stays with its photo in Photos.
+
+Settings from before 1.1 had one library folder: its `Documents` and `Photos` folders become the
+bases and videos stay in `Photos` where they were filed, so nothing moves. Changing a folder later
+asks whether to move the library's files there (plan preview, one History batch, undoable) or leave
+them and use the new folder for new files only. Organize, To sort, dropped files, Automations, Copy
+to the library and Archive from iCloud (photos to Photos, videos to Videos) all file by kind.
+
+Before copying or moving into the library, the preview says how many files and GB go to each folder,
+how much of it uploads to iCloud, and blocks with the GB short when a drive lacks the room. More than
+5 GB (Settings > Backup) going into iCloud is shown in amber, with the advice that photos and videos
+are better kept outside iCloud; your iCloud plan's remaining space cannot be read, so Hearthbox says
+it "may fill up" rather than a number.
+
+The backup pool covers all three folders. A library folder in iCloud with Optimize Mac Storage has
+files that are only in iCloud: for files inside the library, Hearthbox downloads them a few at a time
+(keeping 10 GB free) so the pool can copy them; photos and videos over 100 MB wait until you allow it
+in Settings > Backup. Files elsewhere in iCloud are still never downloaded. iCloud Drive (including
+a synced Documents folder) counts as its own drive on Protection: a document in iCloud plus one pool
+copy is two copies.
 
 - **Measure.** For this Mac, iCloud Drive and each drive: files, size, what exists only there and
   what is also elsewhere; whether the library's disk and the backup pool have room, and how many GB
@@ -412,7 +440,7 @@ Requires macOS 14+ and Xcode 16+ (Xcode 26 for Apple Intelligence). Build with X
 ```sh
 swift test             # core engine tests
 swift run Hearthbox    # run the app
-scripts/make-app.sh    # dist/Hearthbox.app + Hearthbox-<version>.zip + .dmg (VERSION=1.0.1 to override)
+scripts/make-app.sh    # dist/Hearthbox.app + Hearthbox-<version>.zip + .dmg (VERSION=1.1.0 to override)
 ```
 
 Releases: pushing a tag `v*` runs `.github/workflows/release.yml`, which tests, builds and attaches the zip and DMG

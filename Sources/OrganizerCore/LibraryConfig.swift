@@ -46,8 +46,14 @@ public enum OrganizeMode: String, Codable, Sendable {
 public struct LibraryConfig: Codable, Sendable, Equatable {
     public var folders: [SourceFolder] = []
     public var organizeMode: OrganizeMode = .libraryFolder
-    /// Used when organizeMode is .libraryFolder.
+    /// Used when organizeMode is .libraryFolder. Since 1.1 the library has three bases (below);
+    /// this is the folder they started in (and where Review sits), when there is one.
     public var libraryPath: String?
+    /// Where the library keeps documents, photos and videos: three folders, each on any drive.
+    /// Nil: the folder of that name inside `libraryPath`.
+    public var documentsBase: String?
+    public var photosBase: String?
+    public var videosBase: String?
     public var photoLayout: PhotoLayout = .byYear
     public var eventGapHours: Double = 8
     public var topics: [String] = Topics.defaults
@@ -131,7 +137,7 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case folders, organizeMode, libraryPath, photoLayout, eventGapHours, topics,
+        case folders, organizeMode, libraryPath, documentsBase, photosBase, videosBase, photoLayout, eventGapHours, topics,
              autoBackupWhenDriveConnected, eventNames, setupComplete, backgroundPaused, renamePhotosByDate,
              documentLayout, tagDocumentsInFinder, lookUpPlaceNames, searchExcludedFolders, spotlightEnabled,
              autoTrashReview, checkForUpdates, backupVerifyFraction, spotlightIncludesSensitive,
@@ -147,6 +153,16 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
         folders = try c.decodeIfPresent([SourceFolder].self, forKey: .folders) ?? d.folders
         organizeMode = try c.decodeIfPresent(OrganizeMode.self, forKey: .organizeMode) ?? d.organizeMode
         libraryPath = try c.decodeIfPresent(String.self, forKey: .libraryPath)
+        documentsBase = try c.decodeIfPresent(String.self, forKey: .documentsBase)
+        photosBase = try c.decodeIfPresent(String.self, forKey: .photosBase)
+        videosBase = try c.decodeIfPresent(String.self, forKey: .videosBase)
+        // Settings from before 1.1 had one library folder: its Documents and Photos folders become
+        // the bases, and videos stay in Photos where they were filed, so nothing moves.
+        if let l = libraryPath, documentsBase == nil, photosBase == nil, videosBase == nil {
+            documentsBase = (l as NSString).appendingPathComponent("Documents")
+            photosBase = (l as NSString).appendingPathComponent("Photos")
+            videosBase = photosBase
+        }
         photoLayout = try c.decodeIfPresent(PhotoLayout.self, forKey: .photoLayout) ?? d.photoLayout
         eventGapHours = try c.decodeIfPresent(Double.self, forKey: .eventGapHours) ?? d.eventGapHours
         topics = try c.decodeIfPresent([String].self, forKey: .topics) ?? d.topics
@@ -198,7 +214,32 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
         BackgroundScheduler(priority: backgroundPriority, speed: backgroundSpeed, off: backgroundOff, lookUpPlaces: lookUpPlaceNames)
     }
 
-    public var sourceRoots: [String] { folders.filter { $0.role != .backup }.map(\.path) + (libraryPath.map { [$0] } ?? []) }
+    public var sourceRoots: [String] {
+        let chosen = folders.filter { $0.role != .backup }.map(\.path)
+        return chosen + libraryRoots.filter { !chosen.contains($0) }
+    }
+
+    /// The library's bases, each once (a base inside the library folder or another base is not repeated).
+    public var libraryBases: [String] {
+        var out: [String] = []
+        for b in [documentLibraryRoot, photoLibraryRoot, videoLibraryRoot].compactMap({ $0 }) where organizeMode == .libraryFolder && !out.contains(b) {
+            out.append(b)
+        }
+        return out
+    }
+
+    /// Folders scanned as the library: the library folder and any base outside it.
+    public var libraryRoots: [String] {
+        let all = (libraryPath.map { [$0] } ?? []) + libraryBases
+        var out: [String] = []
+        for r in all where !out.contains(r) && !all.contains(where: { $0 != r && r.hasPrefix($0 + "/") }) { out.append(r) }
+        return out
+    }
+
+    public var hasLibrary: Bool { !libraryRoots.isEmpty }
+
+    /// Whether a path is inside one of the library's bases (or the library folder).
+    public func isInLibrary(_ path: String) -> Bool { libraryRoots.contains { path == $0 || path.hasPrefix($0 + "/") } }
     public var backupFolder: SourceFolder? { folders.first { $0.role == .backup } }
     /// Every backup destination: the drive, then any extra ones.
     public var backupPaths: [String] { (backupFolder.map { [$0.path] } ?? []) + extraBackupFolders }
@@ -207,7 +248,7 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
     /// Where organized photos go.
     public var photoLibraryRoot: String? {
         switch organizeMode {
-        case .libraryFolder: return libraryPath.map { ($0 as NSString).appendingPathComponent("Photos") }
+        case .libraryFolder: return photosBase ?? libraryPath.map { ($0 as NSString).appendingPathComponent("Photos") }
         case .inPlace: return inPlaceRoot(role: .photos, subfolder: "Organized Photos")
         }
     }
@@ -222,14 +263,32 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
     /// Where organized documents go.
     public var documentLibraryRoot: String? {
         switch organizeMode {
-        case .libraryFolder: return libraryPath.map { ($0 as NSString).appendingPathComponent("Documents") }
+        case .libraryFolder: return documentsBase ?? libraryPath.map { ($0 as NSString).appendingPathComponent("Documents") }
         case .inPlace: return inPlaceRoot(role: .documents, subfolder: "Organized Documents")
+        }
+    }
+
+    /// Where organized videos go: the Videos base, else with the photos. A Live Photo's movie always
+    /// stays with its photo.
+    public var videoLibraryRoot: String? {
+        switch organizeMode {
+        case .libraryFolder: return videosBase ?? photoLibraryRoot
+        case .inPlace: return photoLibraryRoot
+        }
+    }
+
+    /// The library base for a kind of file.
+    public func libraryRoot(for kind: FileKind) -> String? {
+        switch kind {
+        case .photo: return photoLibraryRoot
+        case .video: return videoLibraryRoot
+        default: return documentLibraryRoot
         }
     }
 
     /// The folder the Review folders sit in: the library folder, else the first photos (or whole-Mac)
     /// folder, else the first documents folder.
-    var reviewBase: String? { libraryPath ?? photoRoots.first ?? documentRoots.first }
+    var reviewBase: String? { libraryPath ?? photosBase ?? documentsBase ?? photoRoots.first ?? documentRoots.first }
 
     /// Where newly parked files go.
     public var reviewRoot: String? {

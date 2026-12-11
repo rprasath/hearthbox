@@ -10,7 +10,8 @@ extension AppModel {
     /// (in the background, a batch at a time) and refreshes as it goes.
     func refreshRelief(analyze: Bool) {
         reliefTask?.cancel()
-        let index = self.index, library = config.libraryPath, settings = config.relief
+        let index = self.index, libraryRoots = config.libraryRoots, settings = config.relief
+        let archive: ReliefArchive? = reliefArchive
         let engine = makePoolEngine()
         let readPhotos = photosAccessOK
         let mobile = homePath + "/Library/Mobile Documents/"
@@ -26,9 +27,8 @@ extension AppModel {
                 let files = (try? index.files()) ?? []
                 let drive = files.filter { $0.path.hasPrefix(mobile) }
                 let pool = (try? engine?.verifiedPoolCopies()) ?? [:]
-                let copies = library.map { OneLibrary.copiesOutside(poolCopies: pool, files: files, libraryRoot: $0) } ?? [:]
+                let copies = libraryRoots.isEmpty ? [:] : OneLibrary.copiesOutside(poolCopies: pool, files: files, libraryRoots: libraryRoots)
                 let found = ICloudRelief.candidates(assets, driveFiles: drive, copiesOutside: copies, settings: settings)
-                let archive = library.map { ReliefArchive(index: index, libraryRoot: $0) }
                 let archived = (try? archive?.archived()) ?? [:]
                 let removable = Set((try? archive?.removable(Array(archived.keys), poolCopies: pool)) ?? [])
                 let toAnalyze = assets.filter { !$0.isVideo && $0.analysis == nil }.sorted { ($0.created ?? .distantPast) > ($1.created ?? .distantPast) }.map(\.id)
@@ -53,17 +53,21 @@ extension AppModel {
 
     /// Exports originals to the library's "Archive from iCloud" folder (downloading from iCloud as needed).
     func archiveRelief(_ items: [ReliefItem], alsoPDF: Bool = false) {
-        guard let library = config.libraryPath else { lastMessage = "Choose a library folder first (Safety & Setup > One library)."; return }
+        guard let archive = reliefArchive else { lastMessage = "Choose where your library keeps photos and videos first (Safety & Setup > One library)."; return }
         let assets = items.filter { !$0.isDriveFile }.compactMap { reliefAssetsByID[$0.id] }
         guard !assets.isEmpty, activity == nil else { return }
         let index = self.index, documents = config.documentLibraryRoot
         activity = "Archiving from Photos…"
         Task {
             _ = await ApplePhotosLibrary.requestAccess()
-            let free = SystemVolumeProbe().facts(for: library)?.free ?? 0
-            let archive = ReliefArchive(index: index, libraryRoot: library)
+            // Photos go to the Photos base, videos to the Videos base: each drive's room is checked.
+            let probe = SystemVolumeProbe()
+            let pf = probe.facts(for: LibraryBases.existingAncestor(archive.libraryRoot))
+            let vf = probe.facts(for: LibraryBases.existingAncestor(archive.videoRoot))
+            let free = pf?.free ?? 0
+            let videoFree: Int64? = pf?.volumeUUID == vf?.volumeUUID ? nil : (vf?.free ?? 0)
             do {
-                let rep = try await archive.archive(assets, access: PhotoKitWriter(), freeBytes: free, progress: { i, n in
+                let rep = try await archive.archive(assets, access: PhotoKitWriter(), freeBytes: free, videoFreeBytes: videoFree, progress: { i, n in
                     Task { @MainActor in self.activity = "Archiving from Photos: \(i.formatted()) of \(n.formatted())" }
                 })
                 var pdfs = 0
@@ -106,7 +110,8 @@ extension AppModel {
     /// Photos items: album (and, unless the setting says album only, Photos' own delete confirmation).
     /// iCloud Drive files: to the Trash, in History. Only items with two verified copies.
     func removeRelief(_ items: [ReliefItem]) {
-        guard activity == nil, let library = config.libraryPath else { return }
+        guard activity == nil, let archive = reliefArchive else { return }
+        let libraryRoots = config.libraryRoots
         let index = self.index, onlyAlbum = config.relief.onlyFillAlbum
         let engine = makePoolEngine()
         let photoIDs = items.filter { !$0.isDriveFile }.map(\.id)
@@ -117,7 +122,7 @@ extension AppModel {
             var parts: [String] = []
             if !photoIDs.isEmpty {
                 do {
-                    let r = try await ReliefArchive(index: index, libraryRoot: library).remove(photoIDs, poolCopies: pool, access: PhotoKitWriter(), onlyAlbum: onlyAlbum)
+                    let r = try await archive.remove(photoIDs, poolCopies: pool, access: PhotoKitWriter(), onlyAlbum: onlyAlbum)
                     if r.removed > 0 {
                         parts.append("\(r.removed.formatted()) items deleted from Photos. Photos keeps them in Recently Deleted for 30 days before iCloud frees the space.")
                     } else if r.inAlbum > 0 {
@@ -131,7 +136,7 @@ extension AppModel {
             }
             if !driveItems.isEmpty {
                 let files = (try? index.files()) ?? []
-                let copies = OneLibrary.copiesOutside(poolCopies: pool, files: files, libraryRoot: library)
+                let copies = OneLibrary.copiesOutside(poolCopies: pool, files: files, libraryRoots: libraryRoots)
                 let n = driveItems.count
                 if let r = try? ICloudDriveRelief.trash(driveItems, files: files, copiesOutside: copies, index: index,
                                                          label: "Moved \(n) iCloud Drive file\(n == 1 ? "" : "s") to the Trash") {
@@ -148,13 +153,13 @@ extension AppModel {
     /// A 1080p HEVC copy of an archived family video becomes a new Photos item; the original then
     /// leaves like any archived item.
     func lighterCopy(_ item: ReliefItem) {
-        guard config.relief.lighterCopies, let library = config.libraryPath, activity == nil else { return }
+        guard config.relief.lighterCopies, let archive = reliefArchive, activity == nil else { return }
         let index = self.index, engine = makePoolEngine()
         activity = "Making a lighter copy…"
         Task {
             let pool = (try? engine?.verifiedPoolCopies()) ?? [:]
             do {
-                let made = try await ReliefArchive(index: index, libraryRoot: library)
+                let made = try await archive
                     .lighterCopy(item.id, poolCopies: pool, access: PhotoKitWriter(), transcode: PhotoKitWriter.transcode)
                 lastMessage = made == nil ? "Archive the video first, and let the backup pool copy it."
                                           : "Lighter copy added to Photos with the same date and place. It is not in the original's albums and has no edits."

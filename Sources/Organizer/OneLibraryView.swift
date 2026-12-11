@@ -20,9 +20,10 @@ struct OneLibraryView: View {
                 Text("Gather one best copy of every photo and document into one library, keep a second copy in the backup pool, then clear the old copies. Hearthbox only copies; nothing leaves its place until you clear it, and cleared files wait in Review for 30 days.")
                     .foregroundStyle(.secondary)
                 if model.otherMacs.isEmpty == false { otherMacsBanner }
-                if model.config.libraryPath == nil {
+                if !model.config.hasLibrary {
                     chooseLibrary
                 } else {
+                    LibraryBasesSection()
                     measureSection
                     wizard
                     safeToClearSection
@@ -40,7 +41,8 @@ struct OneLibraryView: View {
             Button("Copy \(p.plan.count.formatted()) Files") { model.copyToLibrary(p.plan) }
             Button("Cancel", role: .cancel) {}
         } message: { p in
-            Text("\(bytes(p.plan.reduce(Int64(0)) { $0 + size(of: $1.from) })) into \(model.config.libraryPath ?? ""). Each copy is checked; the originals stay where they are. History can undo it.")
+            let preview = model.copyPreview(p.plan)
+            Text((preview.lines + ["Each copy is checked; the originals stay where they are. History can undo it."]).joined(separator: "\n"))
         }
     }
 
@@ -58,9 +60,10 @@ struct OneLibraryView: View {
     private var chooseLibrary: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("1. Choose where the library lives").font(.headline)
-            Text("A folder on the Mac that stays at home (a Mac mini or iMac), or on a drive that stays connected to it. Photos go in by year and event, documents by person and topic.")
+            Text("Documents, photos and videos each get a folder: documents by person and topic (in ~/Documents they sync through iCloud), photos and videos by year and event, best on a drive that stays connected to the Mac at home.")
                 .foregroundStyle(.secondary)
-            Button("Choose Library Folder…") { model.chooseLibraryFolder() }
+            Form { LibraryBaseRows() }.formStyle(.grouped).frame(maxWidth: 760)
+            Button("Or Use One Folder for Everything…") { model.chooseLibraryFolder() }.buttonStyle(.link)
         }
     }
 
@@ -147,7 +150,7 @@ struct OneLibraryView: View {
     }
 
     private func placeRow(_ p: OneLibrary.PlaceMeasure) -> some View {
-        let clear = model.safeToClear.filter { OneLibrary.place(of: $0.folder, libraryRoot: model.config.libraryPath, home: model.homePath).key == p.place.key }
+        let clear = model.safeToClear.filter { OneLibrary.place(of: $0.folder, libraryRoots: model.config.libraryRoots, home: model.homePath).key == p.place.key }
         let plugged = p.place.kind != .drive || FileManager.default.fileExists(atPath: "/Volumes/" + p.place.name)
         return HStack(alignment: .top, spacing: 14) {
             Image(systemName: icon(p.place.kind)).font(.title2).frame(width: 30)

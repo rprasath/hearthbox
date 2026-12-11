@@ -75,6 +75,11 @@ public struct FileMover: Sendable {
     /// Each move is journalled as pending before the file moves and marked done once the index
     /// follows, so a crash in between is put right at the next launch (`reconcile`).
     public func apply(_ moves: [PlannedMove], newRoot: String? = nil, label: String = "") throws -> MoveReport {
+        try apply(moves, newRoots: newRoot.map { [$0] } ?? [], label: label)
+    }
+
+    /// `newRoots`: the library's bases; a file moved into one joins it (the deepest that holds it).
+    public func apply(_ moves: [PlannedMove], newRoots: [String], label: String = "") throws -> MoveReport {
         let batch = UUID().uuidString
         var report = MoveReport(batch: batch)
         let fm = FileManager.default
@@ -99,7 +104,7 @@ public struct FileMover: Sendable {
                         throw error
                     }
                     try afterFileMoved?(dest)
-                    try finish(rowID: rowID, from: m.from, to: dest, newRoot: newRoot)
+                    try finish(rowID: rowID, from: m.from, to: dest, newRoots: newRoots)
                     report.moved += 1
                 }
                 if !m.addTags.isEmpty {
@@ -127,8 +132,12 @@ public struct FileMover: Sendable {
 
     /// The file is at `to`: the index follows it and the journal row is marked done.
     private func finish(rowID: Int64, from: String, to: String, newRoot: String?) throws {
-        // A file renamed where it is keeps its root; one moved into `newRoot` joins it.
-        let root = newRoot.flatMap { to.hasPrefix($0 + "/") ? $0 : nil }
+        try finish(rowID: rowID, from: from, to: to, newRoots: newRoot.map { [$0] } ?? [])
+    }
+
+    private func finish(rowID: Int64, from: String, to: String, newRoots: [String]) throws {
+        // A file renamed where it is keeps its root; one moved into a library base joins it.
+        let root = newRoots.filter { to.hasPrefix($0 + "/") }.max { $0.count < $1.count }
         try index.db.transaction {
             try index.move(from: from, to: to, newRoot: root)
             try index.db.execute("UPDATE moves SET status='done' WHERE id=?", [rowID])

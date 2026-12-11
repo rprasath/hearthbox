@@ -21,12 +21,16 @@ public struct TodayInputs: Sendable {
     public var iCloudReliefBytes: Int64 = 0
     /// On a companion Mac: the home Mac's last check, or files not sent home yet.
     public var homeMacLine: String?
+    /// Library files only in iCloud that Hearthbox is downloading for backup.
+    public var libraryCloudOnly = 0
+    /// "Photos" or "Videos" when that library folder is inside iCloud (better kept outside).
+    public var mediaBaseInICloud: String?
     public init() {}
 }
 
 /// One card on the Today screen: what needs doing and the screen that does it.
 public struct TodayCard: Identifiable, Equatable, Sendable {
-    public enum Kind: String, Sendable { case toSort, automations, alreadyInPhotos, duplicates, similar, review, backup, iCloud, homeMac }
+    public enum Kind: String, Sendable { case toSort, automations, alreadyInPhotos, duplicates, similar, review, backup, iCloud, homeMac, libraryPlace }
     public var id: Kind { kind }
     public let kind: Kind
     public let title: String
@@ -97,10 +101,20 @@ public enum TodayCards {
                                  detail: "Old videos, bursts, screenshots and duplicates: archived to your library and backup pool first, then removed from iCloud.",
                                  button: "Free iCloud Space", target: .iCloudSpace))
         }
+        if let kind = i.mediaBaseInICloud {
+            out.append(TodayCard(kind: .libraryPlace, title: "Your \(kind) folder is in iCloud",
+                                 detail: "\(kind) fill an iCloud plan quickly. A folder outside iCloud, on a drive that stays connected, keeps them safe with the backup pool and leaves iCloud for documents.",
+                                 button: "Choose Folders", target: .oneLibrary))
+        }
         if i.cloudOnly > 0 {
+            let lib = min(i.libraryCloudOnly, i.cloudOnly)
+            let other = i.cloudOnly - lib
+            let detail = lib == 0
+                ? "Hearthbox knows them by name and date and doesn't download them, so they are not checked for duplicates or backed up."
+                : "\(plural(lib, "is", "are")) in your library: Hearthbox downloads those a few at a time so the backup pool can copy them."
+                  + (other > 0 ? " The other \(other.formatted()) stay in iCloud and are not backed up." : "")
             out.append(TodayCard(kind: .iCloud, title: plural(i.cloudOnly, "file is only in iCloud", "files are only in iCloud"),
-                                 detail: "Hearthbox knows them by name and date and doesn't download them, so they are not checked for duplicates or backed up.",
-                                 button: "Show Library", target: .library))
+                                 detail: detail, button: "Show Library", target: .library))
         }
         return out
     }

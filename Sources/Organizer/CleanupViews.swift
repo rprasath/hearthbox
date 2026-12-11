@@ -213,6 +213,7 @@ struct PlanPreviewSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(plan.title).font(.title2.bold())
             summaryLines
+            if let sizes = plan.sizes { SizePreviewView(preview: sizes) }
             if folders.count > 1 { foldersSection }
             changesSection
             Text("Nothing is deleted and files are never overwritten. Undo Last Move (⌥⌘Z) or Safety & Setup > History puts back folders, names and tags.")
@@ -278,7 +279,7 @@ struct PlanPreviewSheet: View {
                 model.confirmPlan(plan, moves: excluded.isEmpty ? nil : included)
             }
             .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
-            .disabled(count == 0)
+            .disabled(count == 0 || (excluded.isEmpty && plan.sizes?.blocked == true))
         }
     }
 

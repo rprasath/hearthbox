@@ -84,8 +84,8 @@ private struct FirstResultsStep: View {
     private var home: String { FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path }
     private var blocker: String? {
         if model.activity != nil { return nil }  // can finish while scanning; it keeps going
-        if model.config.organizeMode == .libraryFolder && model.config.libraryPath == nil {
-            return "Choose a library folder, or pick In place."
+        if model.config.organizeMode == .libraryFolder && !model.config.hasLibrary {
+            return "Choose where the library keeps documents, photos and videos, or pick In place."
         }
         return nil
     }

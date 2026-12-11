@@ -79,7 +79,35 @@ public struct PoolSettings: Codable, Equatable, Sendable {
     public var retentionDays = 30.0
     /// A drive not seen for this long is shown as lost (it can then be replaced).
     public var lostAfterDays = 30.0
+    /// Library files only in iCloud (Optimize Mac Storage) are downloaded to back them up: photos and
+    /// videos above `iCloudMediaLimitMB` only when this is on.
+    public var downloadLargeFromICloud = false
+    public var iCloudMediaLimitMB = 100.0
+    /// Size preview: amber when more than this would go into iCloud.
+    public var iCloudWarnGB = 5.0
     public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case lowCopies, thirdCopyForPrecious, fillLimit, rebalanceAt, checkEveryDays, otherFilesCopies, retentionDays,
+             lostAfterDays, downloadLargeFromICloud, iCloudMediaLimitMB, iCloudWarnGB
+    }
+
+    /// Settings saved by an older version keep their values; new ones take their defaults.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = PoolSettings()
+        lowCopies = try c.decodeIfPresent(Int.self, forKey: .lowCopies) ?? d.lowCopies
+        thirdCopyForPrecious = try c.decodeIfPresent(Bool.self, forKey: .thirdCopyForPrecious) ?? d.thirdCopyForPrecious
+        fillLimit = try c.decodeIfPresent(Double.self, forKey: .fillLimit) ?? d.fillLimit
+        rebalanceAt = try c.decodeIfPresent(Double.self, forKey: .rebalanceAt) ?? d.rebalanceAt
+        checkEveryDays = try c.decodeIfPresent(Double.self, forKey: .checkEveryDays) ?? d.checkEveryDays
+        otherFilesCopies = try c.decodeIfPresent(Int.self, forKey: .otherFilesCopies) ?? d.otherFilesCopies
+        retentionDays = try c.decodeIfPresent(Double.self, forKey: .retentionDays) ?? d.retentionDays
+        lostAfterDays = try c.decodeIfPresent(Double.self, forKey: .lostAfterDays) ?? d.lostAfterDays
+        downloadLargeFromICloud = try c.decodeIfPresent(Bool.self, forKey: .downloadLargeFromICloud) ?? d.downloadLargeFromICloud
+        iCloudMediaLimitMB = try c.decodeIfPresent(Double.self, forKey: .iCloudMediaLimitMB) ?? d.iCloudMediaLimitMB
+        iCloudWarnGB = try c.decodeIfPresent(Double.self, forKey: .iCloudWarnGB) ?? d.iCloudWarnGB
+    }
 }
 
 /// Where the pool stands: shown on Protection.
@@ -199,6 +227,8 @@ public struct PoolEngine: Sendable {
     public var allFiles = false
     public var codeProjects = false
     public var excludedPaths: Set<String> = []
+    /// Library files only in iCloud are brought down for backup (see LibraryCloudFetch).
+    public var cloudFetch: LibraryCloudFetch?
 
     public init(index: FileIndex, probe: VolumeProbing, roots: [String], rootPhysical: [String: String],
                 otherCopyPhysical: [String: String] = [:], settings: PoolSettings = PoolSettings(), now: @escaping @Sendable () -> Date = Date.init) {
@@ -419,6 +449,9 @@ public struct PoolEngine: Sendable {
         public var verified = 0
         public var repaired = 0
         public var otherCopied = 0
+        /// Library files brought down from iCloud for backup, and those still only in iCloud.
+        public var cloudArrived = 0
+        public var cloudWaiting = 0
         public var failed: [String] = []
         public var drained: [String] = []
         public var status = PoolStatus()
@@ -438,6 +471,7 @@ public struct PoolEngine: Sendable {
         defer { Self.writer.unlock() }
         var members = try PoolStore.members(index: index)
         guard !members.isEmpty else { return rep }
+        if let cf = cloudFetch, let r = try? cf.step() { rep.cloudArrived = r.arrived; rep.cloudWaiting = r.waiting }
         let slots = try self.slots(members)
         members = try PoolStore.members(index: index)
         let files = try liveFiles()
