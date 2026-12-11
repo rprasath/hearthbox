@@ -58,8 +58,11 @@ struct QueueProgress: Equatable {
     func on(_ t: BackgroundToggle) -> Bool { !off.contains(t) }
 
     /// Work left that is switched on (switched-off work is not waited for).
+    /// Pool copies to make with a drive plugged in.
+    var pendingPool = 0
+
     var hasWork: Bool {
-        (on(.fingerprints) && pendingFingerprints > 0) || (on(.aiSorting) && pendingDocuments > 0) || (on(.faces) && pendingFaces > 0)
+        pendingPool > 0 || (on(.fingerprints) && pendingFingerprints > 0) || (on(.aiSorting) && pendingDocuments > 0) || (on(.faces) && pendingFaces > 0)
             || (on(.thumbnails) && pendingThumbnails > 0) || (on(.photoQuality) && (pendingScores > 0 || stacksPending))
             || (lookUpPlaces && pendingPlaces > 0) || pendingSearch > 0 || (on(.photoContent) && pendingPhotoContent > 0)
             || (on(.documentText) && pendingDocumentText > 0) || (on(.importantDates) && pendingDates > 0)
@@ -248,7 +251,10 @@ final class AppModel: ObservableObject {
     /// Drives Hearthbox knows, and how many copies each file has.
     @Published var drives: [DriveRecord] = []
     @Published var protection: ProtectionReport?
+    @Published var poolMembers: [PoolMember] = []
+    @Published var poolStatus: PoolStatus?
     var driveObservers: [NSObjectProtocol] = []
+    var lastPoolNotice = Date.distantPast
 
     init() {
         config = LibraryConfig.load()
@@ -272,6 +278,8 @@ final class AppModel: ObservableObject {
         reloadScanUnits()
         leaveOutCodeProjectsOnce()
         watchForBackupDrive()
+        migrateBackupFoldersToPoolOnce()
+        reloadPool()
         watchDrivesForProtection()
         refreshProtection()
         // Resume fingerprinting and AI reading where the last session stopped.
@@ -536,6 +544,7 @@ final class AppModel: ObservableObject {
         let textScanner = DocumentTextScanner(store: DocumentTextStore(index: index), excludedFolders: excluded)
         let scheduler = config.backgroundScheduler
         let searchIndexer = indexer
+        let poolEngine = makePoolEngine()
         let box = WeakModel(self)
         queue.running = true
         queueTask = Task.detached(priority: .background) {
@@ -604,6 +613,11 @@ final class AppModel: ObservableObject {
                     let n = (try? contentScanner.step(limit: 4 * more, isCancelled: cancelled)) ?? 0
                     if n > 0 { await box.model?.queueStep(phase: .photoContent, waiting: false, reloadPhotos: false) }
                     return n
+                case .pool:
+                    guard let poolEngine, let r = try? poolEngine.step(limit: 20 * more, verifyLimit: 20 * more, isCancelled: cancelled),
+                          r.didWork else { return 0 }
+                    await box.model?.poolStepped(r)
+                    return r.copied + r.moved + r.relocated + r.repaired + r.retired + 1
                 case .places:
                     // One area at a time and slowly (the geocoder is rate-limited).
                     guard placeNamer.failures < 5, ((try? PlaceStore(index: index).pendingKeys(limit: 1)) ?? []).isEmpty == false else { return 0 }
@@ -1056,6 +1070,8 @@ final class AppModel: ObservableObject {
     }
 
     func runBackup() {
+        // With a pool, Back Up Now (and a drive being plugged in) fills the pool.
+        if !poolMembers.isEmpty { runPoolNow(); return }
         let dests = availableBackupPaths
         guard !dests.isEmpty else {
             lastMessage = "Plug in your backup drive first."

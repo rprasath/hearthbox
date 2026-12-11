@@ -5,18 +5,41 @@ import SwiftUI
 extension AppModel {
     /// Records which drive each library and backup folder is on, then counts copies per file.
     func refreshProtection() {
+        migrateBackupFoldersToPoolOnce()
+        reloadPool()
         let index = self.index
         let sources = config.sourceRoots
         let library = config.libraryPath
-        let backups = config.backupPaths
+        let members = poolMembers
+        let backups = config.backupPaths + members.filter { FileManager.default.fileExists(atPath: $0.lastRoot) }.map(\.lastRoot)
+        let engine = makePoolEngine()
+        let missingNoticeDue = Date().timeIntervalSince(lastPoolNotice) > 86400
         Task.detached(priority: .utility) {
             let probe = SystemVolumeProbe()
-            try? DriveStore.refresh(index: index, sources: sources, libraryPath: library, backups: backups, probe: probe)
+            try? DriveStore.refresh(index: index, sources: sources, libraryPath: library, backups: Array(Set(backups)), probe: probe)
+            // Drive health: SMART where the drive reports it.
+            for m in members where FileManager.default.fileExists(atPath: m.lastRoot) && !m.physicalID.hasPrefix("cloud:") {
+                if let smart = SystemVolumeProbe.smartStatus(mountPath: m.mountPath) {
+                    try? index.db.execute("UPDATE pool_members SET smart=? WHERE drive_id=?", [smart, m.driveID])
+                }
+            }
             let drives = (try? DriveStore.all(index: index)) ?? []
-            let report = try? Protection.report(index: index, physical: (try? DriveStore.physicalByLocation(index: index)) ?? [:])
+            // Copies on drives being replaced or removed no longer count.
+            var physical = (try? DriveStore.physicalByLocation(index: index)) ?? [:]
+            for m in members where !m.counts { physical[m.lastRoot] = nil }
+            let report = try? Protection.report(index: index, physical: physical)
+            let status = try? engine?.status()
             await MainActor.run {
                 self.drives = drives
                 self.protection = report
+                self.poolStatus = status
+                self.queue.pendingPool = max(0, status?.waitingFiles ?? 0)
+                self.reloadPool()
+                if let s = status, missingNoticeDue, let n = Notices.poolDriveMissing(s.missingDrives, waiting: s.waitingForDrive) {
+                    self.lastPoolNotice = Date()
+                    self.post(n)
+                }
+                if (status?.waitingFiles ?? 0) > 0 { self.startBackgroundWork() }
             }
         }
     }
@@ -24,8 +47,18 @@ extension AppModel {
     func watchDrivesForProtection() {
         let nc = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
-            driveObservers.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.refreshProtection() }
+            driveObservers.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let mounted = (note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL)?.standardizedFileURL.path
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.refreshProtection()
+                    // A pool drive was plugged in: catch up its copies (as a backup drive did before the pool).
+                    if name == NSWorkspace.didMountNotification, self.config.autoBackupWhenDriveConnected,
+                       let m = mounted, self.poolMembers.contains(where: { $0.lastRoot.hasPrefix(m + "/") || $0.mountPath == m }) {
+                        try? await Task.sleep(nanoseconds: 3_000_000_000)
+                        self.runPoolNow()
+                    }
+                }
             })
         }
     }
@@ -41,13 +74,15 @@ struct ProtectionView: View {
                 header
                 if let r = model.protection, r.total > 0 {
                     groups(r)
+                    PoolSection()
                     drives
                     if !r.oneCopyFolders.isEmpty { oneCopy(r) }
                 } else {
+                    PoolSection()
                     drives
                 }
                 HStack {
-                    Button("Back Up Now") { model.runBackup() }
+                    Button("Back Up Now") { model.poolMembers.isEmpty ? model.runBackup() : model.runPoolNow() }
                         .disabled(model.availableBackupPaths.isEmpty || model.activity != nil)
                     Button("Backup Details…") { model.screen = .backup }
                     SettingsButton(title: "Backup Settings…", tab: .backup)
@@ -178,5 +213,209 @@ struct ProtectionTodayLine: View {
             .buttonStyle(.plain)
             .help("Open Protection")
         }
+    }
+}
+
+// MARK: Backup pool
+
+extension AppModel {
+    var libraryName: String { Host.current().localizedName ?? "My Mac" }
+
+    /// The pool engine for the current library, or nil when the pool has no drives.
+    func makePoolEngine() -> PoolEngine? {
+        guard !poolMembers.isEmpty else { return nil }
+        let physical = (try? DriveStore.physicalByLocation(index: index)) ?? [:]
+        let roots = config.sourceRoots
+        var rootPhysical: [String: String] = [:]
+        for r in roots { rootPhysical[r] = physical[r] ?? "root:" + r }
+        let memberRoots = Set(poolMembers.map(\.lastRoot))
+        return PoolEngine(index: index, probe: SystemVolumeProbe(), roots: roots, rootPhysical: rootPhysical,
+                          otherCopyPhysical: physical.filter { !memberRoots.contains($0.key) && !roots.contains($0.key) }, settings: config.pool)
+    }
+
+    /// Once: the backup folders from before the pool become pool drives (their copies keep counting).
+    func migrateBackupFoldersToPoolOnce() {
+        let marker = LibraryConfig.supportDirectory.appendingPathComponent(".pool-migrated")
+        guard !FileManager.default.fileExists(atPath: marker.path) else { return }
+        let paths = config.backupPaths.filter { FileManager.default.fileExists(atPath: $0) }
+        guard paths.count == config.backupPaths.count else { return }   // wait until every backup drive has been seen
+        _ = try? PoolStore.migrateBackupFolders(paths, index: index, probe: SystemVolumeProbe())
+        FileManager.default.createFile(atPath: marker.path, contents: Data())
+    }
+
+    func reloadPool() {
+        poolMembers = (try? PoolStore.members(index: index)) ?? []
+    }
+
+    func poolStepped(_ r: PoolEngine.StepReport) {
+        poolStatus = r.status
+        queue.pendingPool = max(0, r.status.waitingFiles)
+        if !r.drained.isEmpty {
+            lastMessage = "\(r.drained.joined(separator: ", ")) left the pool: everything on it now has its copies on other drives."
+            reloadPool()
+        }
+        if r.repaired > 0 { lastMessage = "Repaired \(r.repaired) damaged cop\(r.repaired == 1 ? "y" : "ies") in the pool from good copies." }
+    }
+
+    /// Drives that are plugged in now and not in the pool, with size and free space.
+    var poolCandidates: [VolumeFacts] {
+        let inPool = Set(poolMembers.map(\.driveID))
+        let libraryPhysical = Set(drives.filter { $0.role == .library || $0.role == .source }.map(\.physicalID))
+        return SystemVolumeProbe().mounted().filter { !inPool.contains($0.volumeUUID) && !libraryPhysical.contains($0.physicalID) }
+    }
+
+    var libraryPhysicalIDs: Set<String> { Set(drives.filter { $0.role == .library || $0.role == .source }.map(\.physicalID)) }
+
+    func addPoolDrive(_ v: VolumeFacts) {
+        do {
+            try PoolStore.add(mountPath: v.mountPath, libraryName: libraryName, index: index, probe: SystemVolumeProbe(),
+                              libraryPhysical: libraryPhysicalIDs)
+            reloadPool()
+            refreshProtection()
+            startBackgroundWork()
+        } catch PoolError.sameDiskAsLibrary {
+            lastMessage = "\(v.name) is on the same disk as your library, so it would not be a second copy."
+        } catch {
+            lastMessage = "Could not add \(v.name): \(error.localizedDescription)"
+        }
+    }
+
+    func removePoolDrive(_ m: PoolMember) {
+        try? PoolStore.setState(m.driveID, .draining, index: index)
+        lastMessage = "\(m.name) will leave the pool once everything on it has its copies on other drives."
+        reloadPool(); refreshProtection(); startBackgroundWork()
+    }
+
+    func replacePoolDrive(_ m: PoolMember, with v: VolumeFacts) {
+        do {
+            try PoolStore.replace(m.driveID, with: v.mountPath, libraryName: libraryName, index: index, probe: SystemVolumeProbe(),
+                                  libraryPhysical: libraryPhysicalIDs)
+            lastMessage = "Rebuilding what was on \(m.name) onto \(v.name) from the other copies."
+        } catch {
+            lastMessage = "Could not use \(v.name): \(error.localizedDescription)"
+        }
+        reloadPool(); refreshProtection(); startBackgroundWork()
+    }
+
+    /// Back Up Now with a pool: run pool steps until nothing is left (with progress).
+    func runPoolNow() {
+        guard let engine = makePoolEngine(), activity == nil else { return }
+        activity = "Copying to the backup pool…"
+        Task.detached(priority: .utility) {
+            var copied = 0, failed = 0
+            var last = PoolEngine.StepReport()
+            for _ in 0..<10_000 {
+                guard let r = try? engine.step(limit: 200, verifyLimit: 200) else { break }
+                last = r
+                copied += r.copied; failed += r.failed.count
+                let c = copied
+                await MainActor.run { self.activity = "Copying to the backup pool: \(c.formatted()) copied" }
+                if !r.didWork { break }
+            }
+            let final = last, total = copied, bad = failed
+            await MainActor.run {
+                self.activity = nil
+                self.poolStepped(final)
+                self.refreshBackupStatus()
+                self.refreshProtection()
+                self.post(Notices.backupFinished(copied: total, checked: final.verified, failed: bad))
+            }
+        }
+    }
+}
+
+struct PoolSection: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Backup pool").font(.headline)
+                Spacer()
+                Menu("Add Drive") {
+                    let c = model.poolCandidates
+                    if c.isEmpty { Text("Plug in a drive to add it") }
+                    ForEach(c, id: \.volumeUUID) { v in
+                        Button("\(v.name): \(ByteCountFormatter.string(fromByteCount: v.free, countStyle: .file)) free of \(ByteCountFormatter.string(fromByteCount: v.capacity, countStyle: .file))") {
+                            model.addPoolDrive(v)
+                        }
+                    }
+                }
+                .fixedSize()
+            }
+            Text("Hearthbox keeps each file on at least two different drives: your library is one, a pool drive the other. Family photos, home videos and family documents get a third copy when there is room. Folders stay together on one drive, in plain folders with a list (index.html) any Mac can open.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let s = model.poolStatus { statusLines(s) }
+            if model.poolMembers.isEmpty {
+                Text("No drives in the pool yet. Plug in an external drive and choose Add Drive.").foregroundStyle(.secondary)
+            }
+            ForEach(model.poolMembers) { m in PoolMemberRow(member: m) }
+        }
+    }
+
+    @ViewBuilder private func statusLines(_ s: PoolStatus) -> some View {
+        if s.waitingFiles > 0 {
+            Label("\(s.waitingFiles.formatted()) files (\(ByteCountFormatter.string(fromByteCount: s.waitingBytes, countStyle: .file))) are being copied", systemImage: "arrow.triangle.2.circlepath")
+        }
+        if s.waitingForDrive > 0 {
+            Label("\(s.waitingForDrive.formatted()) files wait for \(ListFormatter.localizedString(byJoining: s.missingDrives)) to be plugged in", systemImage: "externaldrive.badge.exclamationmark")
+                .foregroundStyle(.orange)
+        }
+        if s.shortFiles > 0 {
+            Label("The pool needs \(ByteCountFormatter.string(fromByteCount: s.shortBytes, countStyle: .file)) more: \(s.shortFiles.formatted()) files have no room for a second copy\(s.precious > 0 ? " (\(s.precious.formatted()) of them family files)" : ""). Add a drive.", systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.red)
+        }
+    }
+}
+
+private struct PoolMemberRow: View {
+    @EnvironmentObject var model: AppModel
+    let member: PoolMember
+
+    var body: some View {
+        let drive = model.drives.first { $0.id == member.driveID }
+        let mounted = drive?.isMounted ?? FileManager.default.fileExists(atPath: member.lastRoot)
+        let lostDays = drive.map { Int(Date().timeIntervalSince($0.lastSeen) / 86400) } ?? 0
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: member.physicalID.hasPrefix("cloud:") ? "icloud" : "externaldrive").frame(width: 20)
+                .foregroundStyle(member.isFailing ? .red : mounted ? .secondary : .orange)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text(member.name).bold()
+                    switch member.state {
+                    case .active: EmptyView()
+                    case .draining: Text("Leaving the pool").font(.caption).foregroundStyle(.secondary)
+                    case .failed: Text("Replaced: rebuilding its copies").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if member.isFailing {
+                        Text(member.smart == "Failing" ? "Drive reports it is failing" : "\(member.readErrors) damaged copies found")
+                            .font(.caption).foregroundStyle(.red)
+                    } else if !mounted {
+                        Text(lostDays >= Int(model.config.pool.lostAfterDays) ? "Not seen for \(lostDays) days: lost?" : "Not plugged in")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
+                }
+                if let d = drive, d.capacity > 0 {
+                    ProgressView(value: Double(d.capacity - d.free), total: Double(d.capacity))
+                        .tint(Double(d.capacity - d.free) / Double(d.capacity) > model.config.pool.rebalanceAt ? .orange : .accentColor)
+                    Text("\(ByteCountFormatter.string(fromByteCount: d.free, countStyle: .file)) free of \(ByteCountFormatter.string(fromByteCount: d.capacity, countStyle: .file))")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if member.state == .active {
+                Menu("Replace") {
+                    let c = model.poolCandidates
+                    if c.isEmpty { Text("Plug in the new drive first") }
+                    ForEach(c, id: \.volumeUUID) { v in Button("With \(v.name)") { model.replacePoolDrive(member, with: v) } }
+                }
+                .fixedSize()
+                .help("Rebuild everything on this drive onto a new one, from the other copies")
+                Button("Remove") { model.removePoolDrive(member) }
+                    .help("Copies what is on it to the other drives first; it leaves the pool after that")
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 8).fill(member.isFailing ? Color.red.opacity(0.07) : mounted ? Color.secondary.opacity(0.06) : Color.orange.opacity(0.08)))
     }
 }

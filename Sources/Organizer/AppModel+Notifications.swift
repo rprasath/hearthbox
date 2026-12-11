@@ -14,7 +14,7 @@ extension AppModel {
         switch notice.kind {
         case .backupFinished, .backupFailed: enabled = config.notifyBackup
         case .automation: enabled = config.notifyAutomation
-        case .backupOverdue: enabled = config.notifyBackupOverdue
+        case .backupOverdue, .poolDriveMissing: enabled = config.notifyBackupOverdue
         case .importantDate: enabled = config.notifyImportantDates
         }
         guard enabled, canNotify else { return }

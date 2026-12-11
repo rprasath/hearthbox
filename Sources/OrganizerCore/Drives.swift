@@ -64,6 +64,8 @@ public struct VolumeFacts: Equatable, Sendable {
 
 public protocol VolumeProbing: Sendable {
     func facts(for path: String) -> VolumeFacts?
+    /// Every drive plugged in now (not this Mac's own disk).
+    func mounted() -> [VolumeFacts]
 }
 
 /// This Mac's stable id (kept in Application Support), for telling Macs apart later.
@@ -107,11 +109,28 @@ public struct SystemVolumeProbe: VolumeProbing {
         let mount = vol.standardizedFileURL.path
         let uuid = v.volumeUUIDString ?? "path:" + mount
         let isInternal = v.volumeIsInternal ?? (mount == "/" || mount.hasPrefix("/System/Volumes"))
-        let free = v.volumeAvailableCapacityForImportantUsage ?? Int64(v.volumeAvailableCapacity ?? 0)
+        let free = max(v.volumeAvailableCapacityForImportantUsage ?? 0, Int64(v.volumeAvailableCapacity ?? 0))
         let physical = isInternal ? "mac:" + macID : (Self.physicalDiskID(mountPath: mount) ?? "volume:" + uuid)
         return VolumeFacts(volumeUUID: isInternal ? "mac:" + macID : uuid, name: isInternal ? "This Mac" : (v.volumeName ?? (mount as NSString).lastPathComponent),
                            mountPath: isInternal ? "/" : mount, physicalID: physical, capacity: Int64(v.volumeTotalCapacity ?? 0),
                            free: free, isInternal: isInternal)
+    }
+
+    public func mounted() -> [VolumeFacts] {
+        let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeIsInternalKey], options: []) ?? []
+        return urls.filter { $0.path.hasPrefix("/Volumes/") }.compactMap { facts(for: $0.standardizedFileURL.path) }.filter { !$0.isInternal }
+    }
+
+    /// SMART status of the disk under a mounted volume: "Verified", "Failing", "Not Supported" (nil if unknown).
+    public static func smartStatus(mountPath: String) -> String? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/sbin/diskutil")
+        p.arguments = ["info", "-plist", mountPath]
+        let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return (try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])?["SMARTStatus"] as? String
     }
 
     /// The physical disk under a mounted volume: an APFS volume's container is followed to its
@@ -216,12 +235,31 @@ public enum DriveStore {
     }
 }
 
-/// For tests: volumes made up from path prefixes.
+/// For tests: volumes made up from path prefixes. A volume whose folder is missing is unplugged.
+/// With `measureFree`, free space is the capacity minus what is in the folder.
 public struct FakeVolumeProbe: VolumeProbing {
     public var volumes: [VolumeFacts]
-    public init(_ volumes: [VolumeFacts]) { self.volumes = volumes }
+    public var measureFree: Bool
+    public init(_ volumes: [VolumeFacts], measureFree: Bool = false) { self.volumes = volumes; self.measureFree = measureFree }
     public func facts(for path: String) -> VolumeFacts? {
-        volumes.filter { $0.mountPath.isEmpty ? false : (path == $0.mountPath || path.hasPrefix($0.mountPath == "/" ? "/" : $0.mountPath + "/")) }
-            .max { $0.mountPath.count < $1.mountPath.count }
+        guard var f = volumes.filter({ $0.mountPath.isEmpty ? false : (path == $0.mountPath || path.hasPrefix($0.mountPath == "/" ? "/" : $0.mountPath + "/")) })
+            .max(by: { $0.mountPath.count < $1.mountPath.count }) else { return nil }
+        if measureFree && !f.isInternal {
+            f.free = max(0, f.capacity - FakeVolumeProbe.used(f.mountPath))
+        }
+        return f
+    }
+    public func mounted() -> [VolumeFacts] {
+        volumes.filter { !$0.isInternal && FileManager.default.fileExists(atPath: $0.mountPath) }.compactMap { facts(for: $0.mountPath) }
+    }
+    static func used(_ path: String) -> Int64 {
+        guard let e = FileManager.default.enumerator(atPath: path) else { return 0 }
+        var n: Int64 = 0
+        while let rel = e.nextObject() as? String {
+            if let a = try? FileManager.default.attributesOfItem(atPath: path + "/" + rel), (a[.type] as? FileAttributeType) == .typeRegular {
+                n += (a[.size] as? NSNumber)?.int64Value ?? 0
+            }
+        }
+        return n
     }
 }

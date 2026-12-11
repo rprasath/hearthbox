@@ -228,6 +228,33 @@ gets a stable id (`mac-id` in Application Support) for working with several Macs
 To run the disk-image tests (they make, mount and eject two 200 MB images):
 `HEARTHBOX_DISK_TESTS=1 swift test --filter DrivesTests`.
 
+## Backup pool
+
+The pool is a set of drives that together keep a second copy of every file. Your library is copy
+one; Hearthbox puts copy two on a pool drive on a different physical disk. Family photos (photos with
+a named person), home videos and documents tied to a family member get a third copy when there is
+spare room. Files in Downloads and feature-length videos get one copy unless you ask for two.
+
+- **Placement.** A folder (an event, a month, one person's documents) goes to one drive when it
+  fits; a folder already started on a drive continues there. Only folders that fit nowhere are split.
+- **Plain files.** Each drive holds `Hearthbox Pool/<this Mac>/<folder>/...` with `manifest.json`
+  and `index.html` listing every file, so any Mac can open them without Hearthbox.
+- **Checked.** Every copy is verified by SHA-256 when made, and re-read about once a month in daily
+  slices. A damaged copy is replaced from the library or another good copy.
+- **Unplugged drives.** The pool works with the drives it has; files for a missing drive wait,
+  Protection turns amber and a notification asks you to plug it in. Plugging a pool drive in
+  catches up straight away.
+- **Full drives.** Drives are filled to 90%. Above 85%, whole folders move to emptier drives: copy,
+  verify, then remove from the full drive. A copy is never removed unless the file still has its
+  copies elsewhere. When every drive is full, Protection shows how many GB are missing.
+- **Failing or lost drives.** SMART warnings, repeated damaged copies, or 30 days unseen mark a
+  drive. Replace rebuilds its contents on a new drive from the other copies; Remove copies what is on
+  it elsewhere first and then lets it go (its files stay on the drive).
+- **Deleted files** stay in the pool for 30 days before their space is reused. Renamed or moved
+  files are renamed on the drive, not copied again.
+- The backup folders from before the pool became pool drives, keeping their copies.
+- The pool runs as a background job (Pause stops it); Back Up Now runs it to the end.
+
 ## Two-phase scanning
 
 1. **Quick scan** (minutes): lists every file with its size, date and photo details (EXIF date, size, GPS). The

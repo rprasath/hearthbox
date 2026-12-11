@@ -6,7 +6,7 @@ import IOKit.ps
 /// One kind of background work.
 public enum BackgroundJob: String, CaseIterable, Codable, Sendable {
     case fingerprintDocuments, fingerprintMedia, searchIndex, thumbnails, aiReading, faces, scoring,
-         videoDurations, documentText, importantDates, photoContent, places
+         videoDurations, documentText, importantDates, photoContent, places, pool
 
     public enum Lane: String, Sendable { case documents, photos }
 
@@ -14,7 +14,7 @@ public enum BackgroundJob: String, CaseIterable, Codable, Sendable {
     public var lane: Lane {
         switch self {
         case .fingerprintDocuments, .searchIndex, .aiReading, .documentText, .importantDates: return .documents
-        case .fingerprintMedia, .thumbnails, .faces, .scoring, .videoDurations, .photoContent, .places: return .photos
+        case .fingerprintMedia, .thumbnails, .faces, .scoring, .videoDurations, .photoContent, .places, .pool: return .photos
         }
     }
 
@@ -31,6 +31,7 @@ public enum BackgroundJob: String, CaseIterable, Codable, Sendable {
         case .photoContent: return .photoContent
         case .places: return nil  // its own setting (Look up place names)
         case .searchIndex: return nil  // cheap and needed for search: always on
+        case .pool: return nil  // the backup pool: Pause stops it
         }
     }
 
@@ -48,6 +49,7 @@ public enum BackgroundJob: String, CaseIterable, Codable, Sendable {
         case .importantDates: return "Finding important dates"
         case .photoContent: return "Looking at photos for search"
         case .places: return "Looking up places"
+        case .pool: return "Copying to the backup pool"
         }
     }
 }
@@ -152,11 +154,11 @@ public struct BackgroundScheduler: Sendable {
 
     /// The order of one lane's jobs (all jobs when there is one lane), before the priority rule.
     static let documentJobs: [BackgroundJob] = [.fingerprintDocuments, .searchIndex, .aiReading, .documentText, .importantDates]
-    static let photoJobs: [BackgroundJob] = [.fingerprintMedia, .thumbnails, .faces, .scoring, .videoDurations, .photoContent, .places]
+    static let photoJobs: [BackgroundJob] = [.fingerprintMedia, .thumbnails, .faces, .scoring, .videoDurations, .photoContent, .places, .pool]
     /// Balanced, one lane: as before, but fingerprints are one batch per round instead of blocking everything.
     static let balancedOrder: [BackgroundJob] = [.fingerprintDocuments, .fingerprintMedia, .searchIndex, .thumbnails, .aiReading,
                                                  .faces, .scoring, .videoDurations, .documentText, .importantDates,
-                                                 .photoContent, .places]
+                                                 .photoContent, .places, .pool]
 
     /// The jobs of a lane that come first, and the ones that wait.
     public func groups(lane: BackgroundJob.Lane?) -> (first: [BackgroundJob], then: [BackgroundJob]) {

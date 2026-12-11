@@ -2,7 +2,7 @@ import Foundation
 
 /// What a Hearthbox notification says, and when one is due. The app posts them; the rules here are tested.
 public struct Notice: Equatable, Sendable {
-    public enum Kind: String, Sendable { case backupFinished, backupFailed, automation, backupOverdue, importantDate }
+    public enum Kind: String, Sendable { case backupFinished, backupFailed, automation, backupOverdue, importantDate, poolDriveMissing }
     public var kind: Kind
     public var title: String
     public var body: String
@@ -31,6 +31,14 @@ public enum Notices {
         }
         let what = copied == 0 ? "Everything was already backed up" : "\(copied.formatted()) file\(copied == 1 ? "" : "s") copied"
         return Notice(kind: .backupFinished, title: "Backup finished", body: "\(what); \(checked.formatted()) checked.", target: .backup)
+    }
+
+    /// Copies wait for a pool drive that is not plugged in.
+    public static func poolDriveMissing(_ drives: [String], waiting: Int) -> Notice? {
+        guard waiting > 0, let first = drives.first else { return nil }
+        let name = drives.count == 1 ? "\u{201C}\(first)\u{201D}" : "your pool drives"
+        return Notice(kind: .poolDriveMissing, title: "Plug in \(name)",
+                      body: "\(waiting.formatted()) file\(waiting == 1 ? " waits" : "s wait") for a second copy on \(name).", target: .protection)
     }
 
     public static func backupFailed(_ reason: String) -> Notice {
