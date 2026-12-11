@@ -16,6 +16,7 @@ struct TodayView: View {
                     Spacer()
                     ScanWithIPhoneButton().fixedSize()
                 }
+                ProtectionTodayLine()
                 if let q = model.queue.label(paused: model.config.backgroundPaused) {
                     HStack(spacing: 8) {
                         if model.queue.running && !model.config.backgroundPaused { ProgressView().controlSize(.small) }

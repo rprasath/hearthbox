@@ -106,7 +106,8 @@ private struct SidebarList: View, Equatable {
                 row("Disk space", "chart.pie", .space)
             } header: { Text(SidebarSection.macCleanup.title) }
             Section(isExpanded: expanded(.safety)) {
-                row("Backup", "externaldrive.badge.checkmark", .backup)
+                row("Protection", "checkmark.shield", .protection)
+                    .help("Does every file have a second copy on another drive? Backup is here too.")
                 row("Automations", "wand.and.stars", .automations, badge: badges.automations)
                     .help("Rules that file new downloads and documents for you")
                 row("Review", "tray.2", .review)

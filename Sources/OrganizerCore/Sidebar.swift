@@ -10,7 +10,7 @@ public enum SidebarItem: String, CaseIterable, Hashable, Sendable {
     // Mac cleanup
     case freeUp, cleanup, space
     // Safety & setup
-    case backup, automations, review, history
+    case protection, backup, automations, review, history
 
     /// The saved selection of any version, as one of today's items. Older versions saved
     /// photos, documents, sortDocuments, duplicates and family; unknown values open the library.

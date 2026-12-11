@@ -209,6 +209,25 @@ They are listed under the tree with their sizes. A folder you tick yourself is a
 Upgrading to 0.5 takes files an older version indexed inside such folders out of the index; the
 files themselves are not touched.
 
+## Protection: how many copies each file has
+
+Safety & Setup > Protection answers one question: does every file have a second copy on another
+drive? Hearthbox recognises drives by their volume UUID and their physical disk (two partitions of
+one disk are one drive; the Mac's own disk is one drive; a folder kept by iCloud Drive or another
+cloud service counts as that service). For each photo, video and document it counts the separate
+drives that hold the same content: the library folder, a duplicate elsewhere in your folders, and
+verified backup copies. The screen shows a headline ("All 7,266 files have two copies" or "312
+family photos have only one copy"), a bar per kind, free space per drive, drives that are not
+plugged in (with when they were last seen), and the folders whose files still have one copy.
+Today shows the same headline. Backup details and settings are one click away.
+
+Where each library and backup folder sits on its drive is stored as drive id plus path on the
+drive, so a copy still counts while its drive is unplugged or mounted under another name. Each Mac
+gets a stable id (`mac-id` in Application Support) for working with several Macs later.
+
+To run the disk-image tests (they make, mount and eject two 200 MB images):
+`HEARTHBOX_DISK_TESTS=1 swift test --filter DrivesTests`.
+
 ## Two-phase scanning
 
 1. **Quick scan** (minutes): lists every file with its size, date and photo details (EXIF date, size, GPS). The

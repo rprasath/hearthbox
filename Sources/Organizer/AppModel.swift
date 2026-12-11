@@ -245,6 +245,10 @@ final class AppModel: ObservableObject {
 
     /// Folders kept whole: code projects, app libraries, virtual machines.
     @Published var scanUnits: [ScanUnit] = []
+    /// Drives Hearthbox knows, and how many copies each file has.
+    @Published var drives: [DriveRecord] = []
+    @Published var protection: ProtectionReport?
+    var driveObservers: [NSObjectProtocol] = []
 
     init() {
         config = LibraryConfig.load()
@@ -268,6 +272,8 @@ final class AppModel: ObservableObject {
         reloadScanUnits()
         leaveOutCodeProjectsOnce()
         watchForBackupDrive()
+        watchDrivesForProtection()
+        refreshProtection()
         // Resume fingerprinting and AI reading where the last session stopped.
         startBackgroundWork()
         refreshThumbnailCache()
@@ -458,6 +464,7 @@ final class AppModel: ObservableObject {
                 self.activity = nil
                 self.reloadFromIndex()
                 self.reloadScanUnits()
+                self.refreshProtection()
                 self.lastMessage = "Scan finished: \(summary.added) new, \(summary.changed) changed, \(summary.removed) gone, \(summary.unchanged) unchanged."
                     + (summary.inCloud > 0 ? " \(summary.inCloud) are only in iCloud and were not downloaded." : "")
                 self.startBackgroundWork()
@@ -1100,6 +1107,7 @@ final class AppModel: ObservableObject {
                     self.post(Notices.backupFinished(copied: r.copied, checked: r.verified, failed: r.failed.count + (failedPlace ? 1 : 0)))
                 }
                 self.refreshBackupStatus()
+                self.refreshProtection()
             }
         }
     }
