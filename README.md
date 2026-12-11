@@ -295,11 +295,18 @@ copy is two copies.
 - **Measure.** For this Mac, iCloud Drive and each drive: files, size, what exists only there and
   what is also elsewhere; whether the library's disk and the backup pool have room, and how many GB
   are missing.
-- **Copy, never move.** For each piece of content not in the library, the best copy (full
-  resolution, real date, original format, not a messaging-app copy) is copied in: photos and videos
-  by year or event, documents by person and topic, edit sidecars and Live Photo videos with their
-  photo. Each copy is checked by SHA-256; History can undo the batch (the copies go to the Trash).
-- **Drive by drive.** Plug in one old drive at a time: copy what the library is missing, let the
+- **Organize in place, copy only what is missing.** For each piece of content not in the library,
+  one copy goes in: photos and videos by year or event, documents by person and topic, edit
+  sidecars and Live Photo videos with their photo. If the content is already on the drive the
+  library folder is on, that file is moved into place (a rename: no extra space, even on a full
+  drive, as long as a few MB are free for the folders). Otherwise the best copy (full resolution,
+  real date, original format, not a messaging-app copy) is copied in and checked by SHA-256, while
+  there is room; what doesn't fit stays where it is. The preview shows what moves (0 GB) and what
+  is copied. History can undo the batch: moved files go back, copies go to the Trash.
+- **Files already on backup drives.** A file on a pool drive's old folders with the same content
+  (SHA-256) as a library file counts as that file's backup copy, so the pool doesn't copy it
+  again. Its folder is never offered as Safe to clear.
+- **Drive by drive.** Plug in one old drive at a time: add what the library is missing, let the
   pool make the second copy, then clear it.
 - **Safe to clear.** A folder appears when every file in it is in the library and has a checked
   copy on a pool drive. Moving it to Review frees the space; Review keeps it 30 days. Nothing is
@@ -440,7 +447,7 @@ Requires macOS 14+ and Xcode 16+ (Xcode 26 for Apple Intelligence). Build with X
 ```sh
 swift test             # core engine tests
 swift run Hearthbox    # run the app
-scripts/make-app.sh    # dist/Hearthbox.app + Hearthbox-<version>.zip + .dmg (VERSION=1.1.1 to override)
+scripts/make-app.sh    # dist/Hearthbox.app + Hearthbox-<version>.zip + .dmg (VERSION=1.2.0 to override)
 ```
 
 Releases: pushing a tag `v*` runs `.github/workflows/release.yml`, which tests, builds and attaches the zip and DMG

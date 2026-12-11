@@ -72,6 +72,12 @@ public enum LibraryBases {
         public var destinations: [Destination] = []
         public var iCloudWarnBytes: Int64 = 5_000_000_000
         public init(destinations: [Destination] = []) { self.destinations = destinations }
+        /// Files moved on the drive they are already on: they need no space.
+        public var sameDriveFiles = 0
+        public var sameDriveBytes: Int64 = 0
+        /// The drive the moves happen on has (almost) no free space: macOS needs a little to make folders.
+        public var sameDriveTooFull = false
+        public static let roomForFolders: Int64 = 50_000_000
         public var totalBytes: Int64 { destinations.reduce(0) { $0 + $1.bytes } }
         /// What would be uploaded to iCloud.
         public var iCloudBytes: Int64 { destinations.filter(\.isICloud).reduce(0) { $0 + $1.bytes } }
@@ -82,8 +88,16 @@ public enum LibraryBases {
 
         /// Plain-English lines for the preview.
         public var lines: [String] {
-            var out = destinations.map { d -> String in
-                var s = "\(d.files.formatted()) \(d.files == 1 ? "file" : "files"), \(Self.gb(d.bytes)) → \(d.root)"
+            var out: [String] = []
+            if sameDriveFiles > 0 {
+                out.append("\(sameDriveFiles.formatted()) \(sameDriveFiles == 1 ? "file moves" : "files move") on the same drive (\(Self.gb(sameDriveBytes))): 0 GB needed")
+                if sameDriveTooFull {
+                    out.append("That drive is completely full. Free about \(Self.gb(Self.roomForFolders)) on it first (for example by emptying the Trash) so the library's folders can be made.")
+                }
+            }
+            out += destinations.map { d -> String in
+                let verb = sameDriveFiles > 0 ? " copied" : ""
+                var s = "\(d.files.formatted()) \(d.files == 1 ? "file" : "files")\(verb), \(Self.gb(d.bytes)) → \(d.root)"
                 if d.isICloud { s += " (iCloud: \(Self.gb(d.bytes)) to upload)" }
                 if d.shortBytes > 0 { s += " — \(Self.gb(d.shortBytes)) short on that drive" }
                 return s

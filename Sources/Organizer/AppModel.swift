@@ -269,6 +269,8 @@ final class AppModel: ObservableObject {
     @Published var poolStatus: PoolStatus?
     var reloadGeneration = 0
     var countingQueueFlag = false
+    /// Files on pool drives already counted as backup copies (One library shows it).
+    @Published var adoptedCopyCount = 0
     /// Set while a scan runs: Stop sets it.
     @Published var scanCancel: CancelFlag?
     /// Drives plugged in now and the library folders' drives, read in the background (asking macOS

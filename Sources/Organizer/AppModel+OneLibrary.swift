@@ -28,11 +28,17 @@ extension AppModel {
             }
             let measure = OneLibrary.measure(files, libraryRoots: libraryRoots, home: home, libraryFree: libraryFree, poolUsable: poolUsable)
             var safe: [OneLibrary.ClearCandidate] = []
+            var adopted = 0
             if !libraryRoots.isEmpty, let engine, let pool = try? engine.verifiedPoolCopies() {
                 let copies = OneLibrary.copiesOutside(poolCopies: pool, files: files, libraryRoots: libraryRoots)
-                safe = OneLibrary.safeToClear(files, copies: copies, libraryRoots: libraryRoots, home: home)
+                // Files already on a pool drive count as its backup copies, so they are never cleared.
+                let kept = (try? engine.adoptedCopies()) ?? []
+                adopted = kept.count
+                safe = OneLibrary.safeToClear(files, copies: copies, libraryRoots: libraryRoots, home: home,
+                                              keep: Set(kept.map(\.path)))
             }
             await MainActor.run {
+                self.adoptedCopyCount = adopted
                 self.oneLibraryMeasure = measure
                 self.safeToClear = safe
                 self.measuring = false
@@ -50,9 +56,11 @@ extension AppModel {
         let gap = config.eventGapHours, home = homePath, ctx = previewContext
         return await Task.detached(priority: .userInitiated) {
             let files = (try? index.files()) ?? []
+            let volumes = OneLibrary.VolumeMatcher()
             let plan = OneLibrary.plan(files, libraryRoot: library, photoRoot: photoRoot, documentRoot: docRoot, videoRoot: videoRoot,
                                        libraryRoots: roots, layout: layout, eventGapHours: gap,
-                                       analyses: AppModel.documentFolders(index: index), home: home, only: placeKey)
+                                       analyses: AppModel.documentFolders(index: index), home: home, only: placeKey,
+                                       sameVolume: volumes.same)
             return (plan, AppModel.copyPreview(plan, ctx))
         }.value
     }
@@ -70,11 +78,18 @@ extension AppModel {
         guard activity == nil, !plan.isEmpty, config.hasLibrary else { return }
         let index = self.index
         let n = plan.count
-        let label = "Copied \(n.formatted()) file\(n == 1 ? "" : "s") to the library"
-        activity = "Copying to the library…"
+        let moves = plan.filter(\.move).map { PlannedMove(from: $0.from, to: $0.to) }
+        let copies = plan.filter { !$0.move }
+        let label = moves.isEmpty ? "Copied \(n.formatted()) file\(n == 1 ? "" : "s") to the library"
+                                  : "Organized \(n.formatted()) file\(n == 1 ? "" : "s") into the library"
+        let newRoots = libraryNewRoots
+        activity = moves.isEmpty ? "Copying to the library…" : "Organizing into the library…"
         Task.detached(priority: .userInitiated) {
+            // Files already on the library's drive are moved there (a rename: no space needed,
+            // journaled, Undo puts them back); the rest are copied while there is room.
+            let moved = moves.isEmpty ? nil : try? FileMover(index: index).apply(moves, newRoots: newRoots, label: label)
             var last = Date.distantPast
-            let result = Result { try OneLibrary.copy(plan, index: index, label: label, progress: { i, total in
+            let result = Result { try OneLibrary.copy(copies, index: index, label: label, progress: { i, total in
                 guard Date().timeIntervalSince(last) >= 0.25 else { return }
                 last = Date()
                 Task { @MainActor in self.activity = "Copying to the library: \(i.formatted()) of \(total.formatted())" }
@@ -84,8 +99,10 @@ extension AppModel {
                 switch result {
                 case .success(let rep):
                     let failed = rep.failed.isEmpty ? "" : " \(rep.failed.count) could not be copied."
-                    let stopped = rep.stopped.map { " Stopped: " + $0 } ?? ""
-                    self.lastMessage = "\(rep.copied.formatted()) files copied to the library (\(ByteCountFormatter.string(fromByteCount: rep.bytes, countStyle: .file))).\(failed)\(stopped) The originals are untouched; History can undo it."
+                    let stopped = rep.stopped.map { " Stopped: " + $0 + " The rest stay where they are." } ?? ""
+                    let movedText = moved.map { m in "\(m.moved.formatted()) moved into the library on the same drive" + (m.skipped.isEmpty ? "" : " (\(m.skipped.count) could not be moved)") + "; " } ?? ""
+                    self.lastMessage = movedText + "\(rep.copied.formatted()) files copied to the library (\(ByteCountFormatter.string(fromByteCount: rep.bytes, countStyle: .file))).\(failed)\(stopped) Copied originals are untouched; History can undo it."
+                    if let m = moved, m.moved > 0 { self.lastUndoBatch = m.batch; self.reloadHistory() }
                 case .failure(let e):
                     self.lastMessage = isDiskFullError(e) ? "Copying stopped: the disk with Hearthbox's index is full. Free some space, then try again."
                                                           : "Copying stopped: \(e.localizedDescription)"

@@ -333,6 +333,8 @@ public struct PoolEngine: Sendable {
         for f in files { out[f.sha, default: []].insert(rootPhysical[f.root] ?? "root:" + f.root) }
         let byRoot = Dictionary(members.map { ($0.lastRoot, $0) }, uniquingKeysWith: { a, _ in a })
         for c in copies { if let m = byRoot[c.destRoot], m.counts { out[c.sha, default: []].insert(m.physicalID) } }
+        // Files already on a pool drive (its old folders) are copies there too: nothing is copied twice.
+        for a in try adoptedCopies(members.filter(\.counts)) { out[a.sha, default: []].insert(a.physicalID) }
         for r in try index.db.query("SELECT dest_root, sha256 FROM backups") {
             if let d = r.string("dest_root"), let p = otherCopyPhysical[d], byRoot[d] == nil, let s = r.string("sha256") {
                 out[s, default: []].insert(p)
@@ -351,7 +353,33 @@ public struct PoolEngine: Sendable {
         for c in try copies(members) where c.verifiedAt != nil {
             if let p = byRoot[c.destRoot] { out[c.sha, default: []].insert(p) }
         }
+        for a in try adoptedCopies(members) { out[a.sha, default: []].insert(a.physicalID) }
         return out.mapValues(\.count)
+    }
+
+    /// A file already on a pool drive, outside its pool folder (the drive's old folders, scanned as
+    /// one of your folders), counted as a checked copy of the same content. Its fingerprint (SHA-256)
+    /// is the index's, made once in the background and redone when the file changes.
+    public struct AdoptedCopy: Equatable, Sendable {
+        public let path: String
+        public let sha: String
+        public let physicalID: String
+    }
+
+    public func adoptedCopies(_ members: [PoolMember]? = nil) throws -> [AdoptedCopy] {
+        let members = try members ?? PoolStore.members(index: index).filter(\.counts)
+        var out: [AdoptedCopy] = []
+        for m in members where m.mountPath != "/" && !m.mountPath.isEmpty && !m.physicalID.hasPrefix("cloud:") {
+            let prefix = m.mountPath + "/"
+            let rows = try index.db.query("""
+                SELECT path, sha256 FROM files WHERE sha256 != '' AND cloud = 0 AND substr(path, 1, ?) = ?
+                """, [prefix.unicodeScalars.count, prefix])
+            for r in rows {
+                guard let p = r.string("path"), let s = r.string("sha256"), !p.hasPrefix(m.lastRoot + "/") else { continue }
+                out.append(AdoptedCopy(path: p, sha: s, physicalID: m.physicalID))
+            }
+        }
+        return out
     }
 
     // MARK: Plan

@@ -106,6 +106,28 @@ public enum OneLibrary {
         public let to: String
         /// Empty for a companion file (an edit sidecar or a Live Photo's video), copied with its photo.
         public let sha: String
+        /// Already on the drive the library folder is on: moved (renamed) there, not copied. Takes no space.
+        public var move = false
+    }
+
+    /// True when two paths are on the same volume (so a move is a rename and takes no space).
+    /// Asked of the nearest folder that exists; answers are remembered per folder.
+    public final class VolumeMatcher: @unchecked Sendable {
+        private var ids: [String: String] = [:]
+        private let lock = NSLock()
+        public init() {}
+        public func id(_ path: String) -> String? {
+            let dir = LibraryBases.existingAncestor((path as NSString).deletingLastPathComponent)
+            if let c = lock.withLock({ ids[dir] }) { return c }
+            guard let v = try? URL(fileURLWithPath: dir).resourceValues(forKeys: [.volumeIdentifierKey]),
+                  let id = v.volumeIdentifier.map({ "\($0)" }) else { return nil }
+            lock.withLock { ids[dir] = id }
+            return id
+        }
+        public func same(_ a: String, _ b: String) -> Bool {
+            guard let x = id(a), let y = id(b) else { return false }
+            return x == y
+        }
     }
 
     /// One best copy of each piece of content that is not in the library yet: full resolution, real
@@ -114,7 +136,8 @@ public enum OneLibrary {
     public static func plan(_ files: [IndexedFile], libraryRoot: String, photoRoot: String, documentRoot: String,
                             videoRoot: String? = nil, libraryRoots: [String]? = nil, layout: PhotoLayout, eventGapHours: Double = 8, analyses: [String: (topic: String, person: String?)] = [:],
                             home: String, only placeKey: String? = nil, volumes: String = "/Volumes",
-                            listDirectory: (String) -> [String] = AssetGroups.diskListing) -> [PlannedCopy] {
+                            listDirectory: (String) -> [String] = AssetGroups.diskListing,
+                            sameVolume: ((String, String) -> Bool)? = nil) -> [PlannedCopy] {
         let libraryRoots = libraryRoots ?? [libraryRoot]
         let inLibrary = Set(files.filter { place(of: $0.path, libraryRoots: libraryRoots, home: home, volumes: volumes).kind == .library }.map(\.sha256))
         let candidates = files.filter { !$0.sha256.isEmpty && !$0.inCloud && !inLibrary.contains($0.sha256)
@@ -123,7 +146,14 @@ public enum OneLibrary {
         for (_, group) in Dictionary(grouping: candidates, by: \.sha256) {
             // In the wizard, only content that lives on that drive (its best copy may still be elsewhere).
             if let k = placeKey, !group.contains(where: { place(of: $0.path, libraryRoots: libraryRoots, home: home, volumes: volumes).key == k }) { continue }
-            if let b = DuplicateFinder.rank(group).first { best.append(b) }
+            // Content already on the drive its library folder is on is moved there (no space
+            // needed); otherwise the best copy is copied.
+            let ranked = DuplicateFinder.rank(group)
+            if let sameVolume, let local = ranked.first(where: { f in
+                sameVolume(f.path, f.kind == .document ? documentRoot : (f.kind == .video ? (videoRoot ?? photoRoot) : photoRoot))
+            }) {
+                best.append(local)
+            } else if let b = ranked.first { best.append(b) }
         }
         var out: [PlannedCopy] = []
         var taken = Set<String>()
@@ -153,6 +183,7 @@ public enum OneLibrary {
             taken.insert(dest)
             out.append(PlannedCopy(from: mv.from, to: dest, sha: ""))
         }
+        if let sameVolume { for i in out.indices { out[i].move = sameVolume(out[i].from, out[i].to) } }
         return out.sorted { $0.to < $1.to }
     }
 
@@ -232,13 +263,17 @@ public enum OneLibrary {
         safeToClear(files, copies: copies, libraryRoots: [libraryRoot], home: home, only: placeKey, volumes: volumes)
     }
 
+    /// `keep`: files that are themselves counted as backup copies (adopted on a pool drive): a folder
+    /// holding one is never offered, or clearing it would remove the copy it relies on.
     public static func safeToClear(_ files: [IndexedFile], copies: [String: Int], libraryRoots: [String], home: String,
-                                   only placeKey: String? = nil, volumes: String = "/Volumes") -> [ClearCandidate] {
+                                   only placeKey: String? = nil, volumes: String = "/Volumes", keep: Set<String> = []) -> [ClearCandidate] {
         func inLib(_ p: String) -> Bool { libraryRoots.contains { p.hasPrefix($0 + "/") } }
         let inLibrary = Set(files.filter { inLib($0.path) }.map(\.sha256))
         let outside = files.filter { !inLib($0.path) && !$0.path.contains("/\(ReviewFolder.name)/") }
             .filter { placeKey == nil || place(of: $0.path, libraryRoots: libraryRoots, home: home, volumes: volumes).key == placeKey }
-        func safe(_ f: IndexedFile) -> Bool { !f.sha256.isEmpty && inLibrary.contains(f.sha256) && (copies[f.sha256] ?? 0) >= 2 }
+        func safe(_ f: IndexedFile) -> Bool {
+            !f.sha256.isEmpty && !keep.contains(f.path) && inLibrary.contains(f.sha256) && (copies[f.sha256] ?? 0) >= 2
+        }
         // Folder → all safe? A folder holding a library base is never offered.
         let protected = Set(libraryRoots.flatMap { r -> [String] in
             var out: [String] = [], d = r

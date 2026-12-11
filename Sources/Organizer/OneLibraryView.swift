@@ -23,7 +23,9 @@ struct OneLibraryView: View {
         Task {
             let r = await model.libraryCopyPlan(only: only)
             preparing = false
-            pending = PendingCopy(title: title(r.plan.count), plan: r.plan, preview: r.preview)
+            var t = title(r.plan.count)
+            if r.preview.sameDriveFiles > 0, t.hasPrefix("Copy ") { t = "Organize " + t.dropFirst(5) }
+            pending = PendingCopy(title: t, plan: r.plan, preview: r.preview)
         }
     }
 
@@ -51,10 +53,16 @@ struct OneLibraryView: View {
         .onAppear { model.measureOneLibrary(); model.refreshProtection() }
         .confirmationDialog(pending?.title ?? "", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
                             titleVisibility: .visible, presenting: pending) { p in
-            Button("Copy \(p.plan.count.formatted()) Files") { model.copyToLibrary(p.plan) }.disabled(p.preview.blocked)
+            let moving = p.preview.sameDriveFiles > 0
+            Button("\(moving ? "Organize" : "Copy") \(p.plan.count.formatted()) Files") { model.copyToLibrary(p.plan) }
+                .disabled((p.preview.blocked && !moving) || p.preview.sameDriveTooFull)
             Button("Cancel", role: .cancel) {}
         } message: { p in
-            Text((p.preview.lines + ["Each copy is checked; the originals stay where they are. History can undo it."]).joined(separator: "\n"))
+            Text((p.preview.lines + [
+                p.preview.sameDriveFiles > 0 ? "Files on the same drive are moved into the library (no extra space); the others are copied and checked, their originals stay where they are." : "Each copy is checked; the originals stay where they are.",
+                p.preview.blocked ? "Files that don't fit stay where they are." : "",
+                "History can undo it.",
+            ].filter { !$0.isEmpty }).joined(separator: "\n"))
         }
     }
 
@@ -148,11 +156,11 @@ struct OneLibraryView: View {
             let places = m.places.filter { $0.place.kind != .library }
             VStack(alignment: .leading, spacing: 10) {
                 Text("Drive by drive").font(.headline)
-                Text("Plug in one old drive at a time. For each: copy what the library is missing, let the pool make its second copy, then clear it.")
+                Text("Plug in one old drive at a time. For each: add what the library is missing (moved if it is already on the library's drive, copied otherwise), let the pool make its second copy, then clear it.")
                     .foregroundStyle(.secondary)
                 ForEach(places) { p in placeRow(p) }
                 if m.toCopyFiles > 0 {
-                    Button("Copy Everything Missing (\(m.toCopyFiles.formatted()) files)…") {
+                    Button("Add Everything Missing (\(m.toCopyFiles.formatted()) files)…") {
                         prepare { n in "Copy \(n.formatted()) files to the library?" }
                     }
                     .disabled(model.activity != nil || preparing)
@@ -177,7 +185,7 @@ struct OneLibraryView: View {
             }
             Spacer()
             if p.toCopyFiles > 0 {
-                Button("Copy to Library…") {
+                Button("Add to Library…") {
                     let name = p.place.name
                     prepare({ n in "Copy \(n.formatted()) files from \(name)?" }, only: p.place.key)
                 }
@@ -199,6 +207,10 @@ struct OneLibraryView: View {
     @ViewBuilder private var safeToClearSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Safe to clear").font(.headline)
+            if model.adoptedCopyCount > 0 {
+                Text("\(model.adoptedCopyCount.formatted()) files already on your backup drives match the library and count as its backup copies, so they aren't copied again. Their folders are kept.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             if model.safeToClear.isEmpty {
                 Text("Folders appear here when every file in them is in the library and has a checked copy in the backup pool.")
                     .foregroundStyle(.secondary)

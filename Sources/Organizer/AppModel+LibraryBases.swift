@@ -195,7 +195,13 @@ extension AppModel {
 
     /// Copy to the library: GB per base, upload to iCloud, room on each drive.
     nonisolated static func copyPreview(_ plan: [OneLibrary.PlannedCopy], _ c: PreviewContext) -> LibraryBases.Preview {
-        sizePreview(plan.map { p in (p.to, fileSize(p.from), FileKind(fileExtension: (p.from as NSString).pathExtension)) }, c)
+        // Only files that change drives need room; moves on the same drive are counted apart.
+        var p = sizePreview(plan.filter { !$0.move }.map { p in (p.to, fileSize(p.from), FileKind(fileExtension: (p.from as NSString).pathExtension)) }, c)
+        let moves = plan.filter(\.move)
+        p.sameDriveFiles = moves.count
+        p.sameDriveBytes = moves.reduce(0) { $0 + fileSize($1.from) }
+        p.sameDriveTooFull = moves.first.flatMap { DiskSpace.free($0.to) }.map { $0 < LibraryBases.Preview.roomForFolders } ?? false
+        return p
     }
 
     /// Moves into the library: what goes to each base, when files change drives or go into iCloud.
