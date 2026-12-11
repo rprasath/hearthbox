@@ -260,6 +260,29 @@ spare room. Files in Downloads and feature-length videos get one copy unless you
 - The backup folders from before the pool became pool drives, keeping their copies.
 - The pool runs as a background job (Pause stops it); Back Up Now runs it to the end.
 
+## Guided setup
+
+Hearthbox works in stages, so nothing heavy is done for files that turn out to be extra copies. A
+guided setup takes you through them once (and picks up where you left off after a relaunch; Later
+puts it off, and a banner brings it back):
+
+1. **Choose** the folders and drives to look through, and where the library's Photos, Videos and
+   Documents folders go (each can be on a different drive).
+2. **Find**: every file is listed with its size and dates. A table shows, per folder, how many
+   photos, videos and documents it has and how big they are.
+3. **Fingerprint**: a SHA-256 for every file (and a look-alike fingerprint for photos), with the
+   time left. Files only in iCloud are matched by name and size, never downloaded.
+4. **Duplicates**, grouped by the two folders they are in, with a suggested keeper: one already in
+   the library, in a named folder rather than DCIM or Untitled, the original rather than an edit
+   or copy, on this Mac rather than an old drive, then the oldest. Accept all suggestions at once
+   or pair by pair. Extras on the same drive go to Review on that drive (kept 30 days); extras on
+   another drive stay where they are and count as a backup copy. Nothing is deleted.
+5. **Organize**, 6. **Back up** and 7. **Make searchable** follow. Until step 7, only listing and
+   fingerprints run in the background: thumbnails, faces, text and AI sorting wait, so they are
+   made once per file.
+
+A folder added later (from the sidebar or the folder tree) is scanned straight away.
+
 ## One library
 
 Safety & Setup > One library gathers one best copy of everything into one library. The library has
@@ -447,7 +470,7 @@ Requires macOS 14+ and Xcode 16+ (Xcode 26 for Apple Intelligence). Build with X
 ```sh
 swift test             # core engine tests
 swift run Hearthbox    # run the app
-scripts/make-app.sh    # dist/Hearthbox.app + Hearthbox-<version>.zip + .dmg (VERSION=1.2.0 to override)
+scripts/make-app.sh    # dist/Hearthbox.app + Hearthbox-<version>.zip + .dmg (VERSION=1.3.0 to override)
 ```
 
 Releases: pushing a tag `v*` runs `.github/workflows/release.yml`, which tests, builds and attaches the zip and DMG

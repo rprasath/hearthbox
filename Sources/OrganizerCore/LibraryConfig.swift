@@ -81,6 +81,10 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
     public var eventNames: [String: String] = [:]
     /// Set when the user finishes the first-run screen.
     public var setupComplete = false
+    /// The guided setup (plan v2): the step the user is on (1 Choose … 7 Make searchable), and
+    /// whether it is finished. Until then only listing and fingerprints run in the background.
+    public var guideStep = 1
+    public var guideFinished = false
     /// The user paused background fingerprinting and AI reading.
     public var backgroundPaused = false
     /// Rename camera-named photos (IMG_1234.HEIC) to their capture date when organizing. Off by default.
@@ -142,7 +146,7 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
              documentLayout, tagDocumentsInFinder, lookUpPlaceNames, searchExcludedFolders, spotlightEnabled,
              autoTrashReview, checkForUpdates, backupVerifyFraction, spotlightIncludesSensitive,
              watchFolders, inboxFolders, inboxRules, includeApplePhotos, notifyBackup, notifyAutomation,
-             notifyBackupOverdue, notifyImportantDates, showMenuBarExtra, keepRunningInMenuBar,
+             notifyBackupOverdue, notifyImportantDates, showMenuBarExtra, keepRunningInMenuBar, guideStep, guideFinished,
              backupAllFiles, pruneVersions, versionPolicy, extraBackupFolders, backgroundPriority, backgroundSpeed, backgroundOff, scanExcludedFolders, backupCodeProjects, pool, homeMac, relief
     }
 
@@ -169,6 +173,8 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
         autoBackupWhenDriveConnected = try c.decodeIfPresent(Bool.self, forKey: .autoBackupWhenDriveConnected) ?? d.autoBackupWhenDriveConnected
         eventNames = try c.decodeIfPresent([String: String].self, forKey: .eventNames) ?? d.eventNames
         setupComplete = try c.decodeIfPresent(Bool.self, forKey: .setupComplete) ?? d.setupComplete
+        guideStep = min(7, max(1, try c.decodeIfPresent(Int.self, forKey: .guideStep) ?? d.guideStep))
+        guideFinished = try c.decodeIfPresent(Bool.self, forKey: .guideFinished) ?? d.guideFinished
         backgroundPaused = try c.decodeIfPresent(Bool.self, forKey: .backgroundPaused) ?? d.backgroundPaused
         renamePhotosByDate = try c.decodeIfPresent(Bool.self, forKey: .renamePhotosByDate) ?? d.renamePhotosByDate
         documentLayout = try c.decodeIfPresent(DocumentLayout.self, forKey: .documentLayout) ?? d.documentLayout
@@ -211,7 +217,9 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
     public var explicitScanPaths: Set<String> { Set(folders.map(\.path)) }
 
     public var backgroundScheduler: BackgroundScheduler {
-        BackgroundScheduler(priority: backgroundPriority, speed: backgroundSpeed, off: backgroundOff, lookUpPlaces: lookUpPlaceNames)
+        var s = BackgroundScheduler(priority: backgroundPriority, speed: backgroundSpeed, off: backgroundOff, lookUpPlaces: lookUpPlaceNames)
+        s.setupStage = !guideFinished && guideStep < 7
+        return s
     }
 
     public var sourceRoots: [String] {

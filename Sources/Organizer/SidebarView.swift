@@ -9,7 +9,7 @@ struct SidebarView: View {
         // The list gets plain values and redraws only when they change. Progress updates from the
         // background queue (several a second during a whole-Mac scan) used to reload the whole
         // outline, and macOS could drop rows (the Duplicates row vanished from "Clean up").
-        SidebarList(model: model, screen: model.screen, badges: SidebarBadges(model), folders: model.config.folders,
+        SidebarList(model: model, screen: model.screen, badges: SidebarBadges(model), folders: model.config.folders.filter { $0.role != .backup },
                     showPeople: model.faceEngine != nil)
             .equatable()
             .safeAreaInset(edge: .bottom) {
@@ -133,7 +133,6 @@ private struct SidebarList: View, Equatable {
                         Divider()
                         Button("Photos folder…") { model.pickFolder(role: .photos) }
                         Button("Documents folder…") { model.pickFolder(role: .documents) }
-                        Button("Backup drive…") { model.pickFolder(role: .backup) }
                     } label: {
                         Label("Add folder", systemImage: "plus")
                     }

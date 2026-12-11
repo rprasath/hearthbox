@@ -141,6 +141,7 @@ extension AppModel {
         config.scanRules = rules
         saveConfig()
         startWatching()
+        scanSoon()
     }
 }
 

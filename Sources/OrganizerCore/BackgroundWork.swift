@@ -137,12 +137,18 @@ public struct BackgroundScheduler: Sendable {
     public var lookUpPlaces: Bool
     /// With a priority, the other side still gets a turn every this many rounds.
     public var otherSideEvery = 4
+    /// During the guided setup only fingerprints (and the cheap name search) run: thumbnails,
+    /// faces, text and AI wait for step 7, so they are made once per unique file in the library
+    /// instead of for every old copy. Backups already set up keep running.
+    public var setupStage = false
+    public static let setupJobs: Set<BackgroundJob> = [.fingerprintDocuments, .fingerprintMedia, .searchIndex, .pool]
 
     public init(priority: WorkPriority = .balanced, speed: WorkSpeed = .gentle, off: Set<BackgroundToggle> = [], lookUpPlaces: Bool = false) {
         self.priority = priority; self.speed = speed; self.off = off; self.lookUpPlaces = lookUpPlaces
     }
 
     public func isEnabled(_ job: BackgroundJob) -> Bool {
+        if setupStage && !Self.setupJobs.contains(job) { return false }
         if job == .places { return lookUpPlaces }
         return job.toggle.map { !off.contains($0) } ?? true
     }

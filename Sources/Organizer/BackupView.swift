@@ -79,7 +79,7 @@ struct BackupView: View {
                 Button { model.refreshBackupStatus() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
             }
         }
-        .onAppear { model.refreshBackupStatus() }
+        .onAppear { model.refreshBackupStatus(); model.backupDriveChosen() }
         .sheet(isPresented: $showRestore) { RestoreView().environmentObject(model) }
     }
 
@@ -98,9 +98,16 @@ struct BackupView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Button("Back Up Now · \(ByteCountFormatter.string(fromByteCount: s?.pendingBytes ?? 0, countStyle: .file))") { model.runBackup() }
-                .buttonStyle(.borderedProminent)
-                .disabled(model.availableBackupPaths.isEmpty || model.activity != nil)
+            VStack(alignment: .trailing, spacing: 4) {
+                Button("Start Backup · \(ByteCountFormatter.string(fromByteCount: s?.pendingBytes ?? 0, countStyle: .file))") { model.runBackup(toChosenDrive: true) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.availableBackupPaths.isEmpty || model.activity != nil)
+                if let sp = model.backupSpace {
+                    Text("Needs \(ByteCountFormatter.string(fromByteCount: sp.needs, countStyle: .file)) · \(ByteCountFormatter.string(fromByteCount: sp.free, countStyle: .file)) free")
+                        .font(.caption).foregroundStyle(sp.fits ? Color.secondary : Color.orange)
+                    if !sp.fits { Text("Doesn't fit: choose a bigger drive or free space on it.").font(.caption).foregroundStyle(.orange) }
+                }
+            }
         }
     }
 

@@ -34,6 +34,7 @@ struct OrganizerApp: App {
             RootView()
                 .environmentObject(model)
                 .onAppear {
+                    WindowSnapshot.startIfEnabled()
                     appDelegate.model = model
                     NSApp.setActivationPolicy(.regular)
                 }
@@ -86,10 +87,13 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if model.config.isSetUp {
-                MainView()
+            if model.showGuide {
+                GuideView()
             } else {
-                SetupView()
+                VStack(spacing: 0) {
+                    GuideBanner()
+                    MainView()
+                }
             }
         }
         .overlay(alignment: .bottom) { StatusBanner() }

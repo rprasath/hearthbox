@@ -269,6 +269,17 @@ final class AppModel: ObservableObject {
     @Published var poolStatus: PoolStatus?
     var reloadGeneration = 0
     var countingQueueFlag = false
+    var pendingQueueStart = false
+    // Guided setup
+    @Published var guideLater = false
+    @Published var folderProgress: [String: FolderProgress] = [:]
+    @Published var folderPairs: [FolderPairs.Pair] = []
+    @Published var computingPairs = false
+    var countingFolders = false
+    var fingerprintSamples: [(Date, Int)] = []
+    var scanSoonTask: Task<Void, Never>?
+    var rescanAfterThis = false
+    @Published var backupSpace: BackupSpace?
     /// Files on pool drives already counted as backup copies (One library shows it).
     @Published var adoptedCopyCount = 0
     /// Set while a scan runs: Stop sets it.
@@ -389,6 +400,7 @@ final class AppModel: ObservableObject {
         config.folders.append(SourceFolder(path: path, role: role, bookmark: bookmark))
         saveConfig()
         startWatching()
+        if role == .backup { refreshBackupStatus(); backupDriveChosen() } else { scanSoon() }
     }
 
     /// "Scan my whole Mac": the home folder plus, one by one, each external drive. Each is
@@ -551,6 +563,14 @@ final class AppModel: ObservableObject {
             await MainActor.run {
                 self.activity = nil
                 self.scanCancel = nil
+                self.refreshFolderProgress()
+                defer {
+                    // A folder added while this scan ran is scanned now.
+                    if self.rescanAfterThis {
+                        self.rescanAfterThis = false
+                        DispatchQueue.main.async { self.scanAll() }
+                    }
+                }
                 if let s = summary.stopped {
                     self.lastMessage = "Scan stopped: " + s
                     self.reloadFromIndex()
@@ -595,8 +615,13 @@ final class AppModel: ObservableObject {
     /// low priority. Progress is in the database, so it resumes after a restart. Waits while
     /// Low Power Mode is on; stops when paused or when the queue is empty.
     func startBackgroundWork() {
-        refreshQueueCounts()
-        guard config.isSetUp, queueTask == nil, !config.backgroundPaused, queue.hasWork else { return }
+        guard config.isSetUp, queueTask == nil, !config.backgroundPaused else { return }
+        // The counts are read in the background: start once they are in.
+        guard queue.hasWork else {
+            pendingQueueStart = true
+            refreshQueueCounts()
+            return
+        }
         let index = self.index
         let learned = (try? index.learnedTopics()) ?? [:]
         let classifier = Classifiers.best(learned: learned)
@@ -808,6 +833,10 @@ final class AppModel: ObservableObject {
                 q.pendingPhotoContent = pick(c.pendingPhotoContent, q.pendingPhotoContent)
                 q.pendingDocumentText = pick(c.pendingDocumentText, q.pendingDocumentText)
                 if q != self.queue { self.queue = q }  // one change notification instead of four
+                if self.pendingQueueStart {
+                    self.pendingQueueStart = false
+                    if q.hasWork { self.startBackgroundWork() }
+                }
                 if phase == .reading && !force { self.reloadDocumentSuggestions() }
                 if phase == .faces && (q.pendingFaces == 0 || self.faceGroups.isEmpty) { self.reloadFaces() }
                 if (phase == .scoring && q.pendingScores == 0) || phase == .places { self.reloadPhotoExtras() }
@@ -1225,9 +1254,11 @@ final class AppModel: ObservableObject {
         refreshBackupStatus()
     }
 
-    func runBackup() {
+    /// `toChosenDrive`: back up to the drive chosen on the Backup screen even when a backup pool
+    /// is set up (before 1.3.0 the pool always took over and the chosen drive got nothing).
+    func runBackup(toChosenDrive: Bool = false) {
         // With a pool, Back Up Now (and a drive being plugged in) fills the pool.
-        if !poolMembers.isEmpty { runPoolNow(); return }
+        if !poolMembers.isEmpty && !toChosenDrive { runPoolNow(); return }
         let dests = availableBackupPaths
         guard !dests.isEmpty else {
             lastMessage = "Plug in your backup drive first."
