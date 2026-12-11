@@ -31,7 +31,7 @@ final class PoolTests: XCTestCase {
         @discardableResult
         func file(_ rel: String, bytes: Int) -> String {
             var data = Data(count: bytes)
-            data.withUnsafeMutableBytes { p in for i in 0..<bytes { p[i] = UInt8.random(in: 0...255) } }
+            data.withUnsafeMutableBytes { (p: UnsafeMutableRawBufferPointer) in for i in 0..<bytes { p[i] = UInt8.random(in: 0...255) } }
             let path = library + "/" + rel
             try! FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
             try! data.write(to: URL(fileURLWithPath: path))
@@ -367,7 +367,7 @@ final class PoolTests: XCTestCase {
                 let p = lib + "/20\(18 + y)/Event/p\(i).jpg"
                 try FileManager.default.createDirectory(atPath: (p as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
                 var data = Data(count: 1_500_000)
-                data.withUnsafeMutableBytes { b in for k in stride(from: 0, to: b.count, by: 997) { b[k] = UInt8.random(in: 0...255) } }
+                data.withUnsafeMutableBytes { (b: UnsafeMutableRawBufferPointer) in for k in stride(from: 0, to: b.count, by: 997) { b[k] = UInt8.random(in: 0...255) } }
                 try data.write(to: URL(fileURLWithPath: p))
             }
         }
