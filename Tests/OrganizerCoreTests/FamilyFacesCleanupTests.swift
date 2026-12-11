@@ -7,9 +7,9 @@ func date(_ y: Int, _ m: Int, _ d: Int) -> Date {
 }
 
 let amma = FamilyProfile(id: 1, name: "Lakshmi Raman", aliases: ["Amma"], relationship: "Mother", dateOfBirth: date(1962, 3, 5),
-                         identifiers: [.pan: "ABCDE1234F", .bankAccount: "000123456789"], emails: ["lakshmi@example.com"],
+                         ids: [PersonID(label: "PAN", number: "ABCDE1234F"), PersonID(label: "Bank account", number: "000123456789")], emails: ["lakshmi@example.com"],
                          phones: ["+91 98765 43210"])
-let ravi = FamilyProfile(id: 2, name: "Ravi Kumar", relationship: "Me", identifiers: [.aadhaar: "1234 5678 9012"])
+let ravi = FamilyProfile(id: 2, name: "Ravi Kumar", relationship: "Me", ids: [PersonID(label: "Aadhaar", number: "1234 5678 9012")])
 let ravindra = FamilyProfile(id: 3, name: "Ravindra Shah", relationship: "Uncle")
 
 final class PersonMatcherTests: XCTestCase {
@@ -21,9 +21,8 @@ final class PersonMatcherTests: XCTestCase {
     }
 
     func testProfilesKeepOnlyLastFourOfIDs() {
-        XCTAssertEqual(amma.identifiers[.pan], "234F")
-        XCTAssertEqual(amma.identifiers[.bankAccount], "6789")
-        XCTAssertEqual(ravi.identifiers[.aadhaar], "9012")
+        XCTAssertEqual(amma.ids.map(\.last4), ["234F", "6789"])
+        XCTAssertEqual(ravi.ids.first?.last4, "9012")
         XCTAssertFalse(amma.aiSummary.contains("234F"))
         XCTAssertFalse(amma.aiSummary.contains("example.com"))
     }
@@ -152,13 +151,16 @@ final class DocumentsByPersonTests: XCTestCase {
     func testProfilesAreStoredWithLastFourOnly() throws {
         let index = try FileIndex.inMemory()
         var p = FamilyProfile(name: " Ravi Kumar ", aliases: ["", "Ravi"])
-        p.identifiers = [.passport: "Z1234567"]  // assigned directly, bypassing the initialiser
+        var pid = PersonID(label: "Passport", number: "")
+        pid.last4 = "Z1234567"
+        p.ids = [pid, PersonID(label: "Driver's license", number: "")]  // assigned directly; the empty row is dropped
         let saved = try index.saveProfile(p)
         XCTAssertGreaterThan(saved.id, 0)
         let loaded = try XCTUnwrap(try index.profile(id: saved.id))
         XCTAssertEqual(loaded.name, "Ravi Kumar")
         XCTAssertEqual(loaded.aliases, ["Ravi"])
-        XCTAssertEqual(loaded.identifiers[.passport], "4567")
+        XCTAssertEqual(loaded.ids.map(\.label), ["Passport"])
+        XCTAssertEqual(loaded.ids.first?.last4, "4567")
         let raw = try index.db.query("SELECT profile FROM people").first?.string("profile") ?? ""
         XCTAssertFalse(raw.contains("Z123"))
         try index.deleteProfile(id: saved.id)

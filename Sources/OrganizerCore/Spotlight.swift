@@ -95,14 +95,15 @@ public final class SystemSpotlight: SpotlightIndexing, @unchecked Sendable {
 public enum SpotlightPrivacy {
     /// Words in a topic name that mark it as sensitive ("Tax", "Medical", "ID & Certificates"…).
     public static let sensitiveTopicWords: Set<String> = ["tax", "taxes", "medical", "health", "id", "ids", "identity",
-                                                          "passport", "passports", "aadhaar", "certificate", "certificates"]
+                                                          "passport", "passports", "aadhaar", "certificate", "certificates",
+                                                          "ssn", "license", "licence"]
 
     public static func isSensitiveTopic(_ topic: String) -> Bool {
         topic.lowercased().split(whereSeparator: { !$0.isLetter }).contains { sensitiveTopicWords.contains(String($0)) }
     }
 
     /// A document is sensitive when its topic is (from the AI or the folder it is sorted into) or its
-    /// text has an ID number (PAN, Aadhaar, passport, account number…).
+    /// text has an ID number (Social Security, national ID, passport, account number…).
     public static func isSensitive(topic: String, entities: [DocumentEntity]) -> Bool {
         isSensitiveTopic(topic) || entities.contains { $0.kind == .id }
     }

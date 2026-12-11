@@ -163,7 +163,7 @@ private struct RuleEditorSheet: View {
                     Section("When a new file…") {
                         TextField("Name contains", text: $rule.nameContains, prompt: Text("statement"))
                         TextField("Extensions", text: $extensionsText, prompt: Text("pdf, docx"))
-                        TextField("Text contains", text: $rule.textContains, prompt: Text("HDFC Bank"))
+                        TextField("Text contains", text: $rule.textContains, prompt: Text("Chase Bank"))
                     }
                 }
                 if rule.kind == .documentTopic {

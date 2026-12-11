@@ -34,6 +34,17 @@ extension FileIndex {
 
     // MARK: Meta
 
+    /// 1.0.1: ID numbers become labelled rows ("PAN", "Passport"…) with the same last 4.
+    func migrateToVersion14() throws {
+        guard (try db.query("PRAGMA user_version").first?.int("user_version") ?? 0) < 14 else { return }
+        for r in try db.query("SELECT id, profile FROM people") {
+            guard let id = r.int("id"), let json = r.string("profile"),
+                  var p = try? JSONDecoder().decode(FamilyProfile.self, from: Data(json.utf8)) else { continue }
+            p.id = id
+            try db.execute("UPDATE people SET profile=? WHERE id=?", [String(decoding: try JSONEncoder().encode(p), as: UTF8.self), id])
+        }
+    }
+
     func meta(_ key: String) -> String? {
         (try? db.query("SELECT value FROM meta WHERE key=?", [key]).first?.string("value")) ?? nil
     }
@@ -64,7 +75,10 @@ extension FileIndex {
     @discardableResult
     public func saveProfile(_ profile: FamilyProfile) throws -> FamilyProfile {
         var p = profile
-        p.identifiers = p.identifiers.mapValues(FamilyProfile.lastFour).filter { !$0.value.isEmpty }
+        // Rows without a number (an untouched default row) are not saved; only the last 4 are kept.
+        p.ids = p.ids.map { var i = $0; i.last4 = FamilyProfile.lastFour(i.last4); i.label = i.label.trimmingCharacters(in: .whitespaces); return i }
+            .filter { !$0.last4.isEmpty }
+            .map { var i = $0; if i.label.isEmpty { i.label = "ID" }; return i }
         p.name = p.name.trimmingCharacters(in: .whitespaces)
         p.aliases = p.aliases.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         let json = String(decoding: try JSONEncoder().encode(p), as: UTF8.self)

@@ -65,35 +65,56 @@ struct ProfileEditor: View {
     let onDelete: ((FamilyProfile) -> Void)?
     let onCancel: () -> Void
     @State private var hasBirthday = false
-    @State private var newIDs: [IdentifierKind: String] = [:]
+    /// Rows not saved yet: a label and the number being typed (only its last 4 are kept on Save).
+    @State private var drafts: [Draft] = []
+
+    struct Draft: Identifiable {
+        let id = UUID()
+        var label: String
+        var number = ""
+    }
+
+    private var region: String? { Locale.current.region?.identifier }
 
     var body: some View {
         Form {
             Section("Person") {
-                TextField("Full name", text: $profile.name, prompt: Text("e.g. Lakshmi Raman"))
-                TextField("Nicknames", text: list($profile.aliases), prompt: Text("e.g. Amma, Lakshmi"))
+                TextField("Full name", text: $profile.name, prompt: Text("e.g. Emily Johnson"))
+                TextField("Nicknames", text: list($profile.aliases), prompt: Text("e.g. Mom, Em"))
                 TextField("Relationship", text: $profile.relationship, prompt: Text("e.g. Mother"))
                 Toggle("Date of birth known", isOn: $hasBirthday)
                 if hasBirthday {
                     DatePicker("Date of birth", selection: Binding(get: { profile.dateOfBirth ?? Date(timeIntervalSince1970: 0) },
                                                                    set: { profile.dateOfBirth = $0 }), displayedComponents: .date)
                 }
-                TextField("Employer or school", text: $profile.employerOrSchool)
+                TextField("Employer or school", text: $profile.employerOrSchool, prompt: Text("e.g. Lincoln Elementary School"))
             }
             Section {
-                ForEach(IdentifierKind.allCases, id: \.self) { kind in
-                    LabeledContent(kind.label) {
-                        HStack {
-                            if let last4 = profile.identifiers[kind] {
-                                Text("•••• \(last4)").monospaced().foregroundStyle(.secondary)
-                                Button("Remove") { profile.identifiers[kind] = nil }.buttonStyle(.link)
-                            } else {
-                                TextField("", text: Binding(get: { newIDs[kind] ?? "" }, set: { newIDs[kind] = $0 }),
-                                          prompt: Text("Type the number; only the last 4 are kept"))
-                            }
-                        }
+                ForEach($profile.ids) { $pid in
+                    HStack {
+                        TextField("Label", text: $pid.label).frame(maxWidth: 220)
+                        Spacer()
+                        Text("•••• \(pid.last4)").monospaced().foregroundStyle(.secondary)
+                        Button { profile.ids.removeAll { $0.id == pid.id } } label: { Image(systemName: "minus.circle") }
+                            .buttonStyle(.borderless).help("Remove")
                     }
                 }
+                ForEach($drafts) { $d in
+                    HStack {
+                        TextField("Label", text: $d.label, prompt: Text("e.g. Library card")).frame(maxWidth: 220)
+                        TextField("", text: $d.number, prompt: Text("Type the number; only the last 4 are kept"))
+                        Button { drafts.removeAll { $0.id == d.id } } label: { Image(systemName: "minus.circle") }
+                            .buttonStyle(.borderless).help("Remove")
+                    }
+                }
+                Menu("+ Add ID") {
+                    ForEach(IDLabels.all(region: region), id: \.self) { label in
+                        Button(label) { drafts.append(Draft(label: label)) }
+                    }
+                    Divider()
+                    Button("Custom…") { drafts.append(Draft(label: "")) }
+                }
+                .fixedSize()
             } header: {
                 Text("ID and account numbers")
             } footer: {
@@ -111,8 +132,10 @@ struct ProfileEditor: View {
                 Button("Save") {
                     var p = profile
                     if !hasBirthday { p.dateOfBirth = nil }
-                    for (k, v) in newIDs where !FamilyProfile.lastFour(v).isEmpty { p.identifiers[k] = FamilyProfile.lastFour(v) }
-                    newIDs = [:]
+                    // Empty rows (an untouched default) are not saved.
+                    p.ids += drafts.filter { !FamilyProfile.lastFour($0.number).isEmpty }
+                        .map { PersonID(label: $0.label.isEmpty ? "ID" : $0.label, number: $0.number) }
+                    drafts = []
                     onSave(p)
                 }
                 .keyboardShortcut(.defaultAction)
@@ -120,8 +143,13 @@ struct ProfileEditor: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { hasBirthday = profile.dateOfBirth != nil }
-        .onChange(of: profile.id) { _, _ in hasBirthday = profile.dateOfBirth != nil; newIDs = [:] }
+        .onAppear { hasBirthday = profile.dateOfBirth != nil; startDrafts() }
+        .onChange(of: profile.id) { _, _ in hasBirthday = profile.dateOfBirth != nil; startDrafts() }
+    }
+
+    /// A new person starts with the ID rows common where this Mac is set up; all editable.
+    private func startDrafts() {
+        drafts = profile.id == 0 && profile.ids.isEmpty ? IDLabels.defaults(region: region).map { Draft(label: $0) } : []
     }
 
     /// Edits a list as comma-separated text.

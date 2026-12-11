@@ -193,7 +193,16 @@ public enum EntityExtractor {
         (.amount, "((?:₹|rs\\.?|inr|\\$|usd|€|eur|£|gbp)\\s?\\d[\\d,]*(?:\\.\\d{1,2})?)"),
         (.amount, "(\\d[\\d,]*(?:\\.\\d{1,2})?\\s?(?:rupees|inr|usd|dollars|eur|euros))\\b"),
         (.phone, "((?:\\+\\d{1,3}[ -]?)?(?:\\(?\\d{2,5}\\)?[ -]?)?\\d{3,5}[ -]?\\d{4,5})"),
-        // PAN, Aadhaar, passport, IFSC, long account or policy numbers.
+        // National IDs around the world (kept masked): US SSN, UK National Insurance, Canada SIN,
+        // India PAN and Aadhaar, passport-like codes, IBAN, card numbers (also masked ones), IFSC,
+        // long account or policy numbers.
+        (.id, "\\b(\\d{3}-\\d{2}-\\d{4})\\b"),
+        (.id, "\\b([A-Z]{2} ?\\d{2} ?\\d{2} ?\\d{2} ?[A-D])\\b"),
+        (.id, "\\b(\\d{3}[- ]\\d{3}[- ]\\d{3})\\b"),
+        (.id, "\\b([A-Z]{2}\\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?)\\b"),
+        (.id, "\\b(\\d{4}[ -]\\d{4}[ -]\\d{4}[ -]\\d{4})\\b"),
+        (.id, "((?:[x*•]{4}[ -]?){1,3}\\d{4})\\b"),
+        (.id, "\\b([A-Z]{1,2}\\d{6,8})\\b"),
         (.id, "\\b([A-Z]{5}\\d{4}[A-Z])\\b"),
         (.id, "\\b(\\d{4} \\d{4} \\d{4})\\b"),
         (.id, "\\b([A-Z]\\d{7})\\b"),

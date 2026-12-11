@@ -105,7 +105,8 @@ public struct KeywordClassifier: TopicClassifier {
         "Education": ["certificate of completion", "marksheet", "transcript", "university", "college", "school", "course", "semester", "degree"],
         "Travel": ["boarding pass", "e-ticket", "flight", "pnr", "itinerary", "hotel", "booking", "visa", "train", "airlines"],
         "Home & Utilities": ["electricity", "water bill", "gas", "rent", "lease", "maintenance", "broadband", "internet bill", "property", "society"],
-        "ID & Certificates": ["passport", "aadhaar", "driving licence", "driver license", "voter", "birth certificate", "marriage certificate", "id card"],
+        "ID & Certificates": ["passport", "aadhaar", "driving licence", "driver license", "driver's license", "social security card",
+                              "national insurance", "social insurance", "health card", "medicare card", "national id", "residence permit", "green card", "voter", "birth certificate", "marriage certificate", "id card"],
         "Receipts & Purchases": ["receipt", "order", "warranty", "amazon", "flipkart", "purchase", "bill of sale", "delivered"],
     ]
 

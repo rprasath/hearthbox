@@ -1,29 +1,54 @@
 import Foundation
 
-/// Kinds of ID the user can record for a family member. Only the last 4 characters are kept.
-public enum IdentifierKind: String, Codable, CaseIterable, Sendable {
-    case pan, aadhaar, passport, insurancePolicy, bankAccount
+/// One ID or account number of a family member: a label the user picks or types ("Passport",
+/// "Social Security number", "Library card") and the last 4 characters only.
+public struct PersonID: Codable, Hashable, Sendable, Identifiable {
+    public var id: UUID
+    public var label: String
+    public var last4: String
+    public init(label: String, number: String, id: UUID = UUID()) {
+        self.id = id
+        self.label = label.trimmingCharacters(in: .whitespaces)
+        self.last4 = FamilyProfile.lastFour(number)
+    }
+}
 
-    public var label: String {
-        switch self {
-        case .pan: return "PAN"
-        case .aadhaar: return "Aadhaar"
-        case .passport: return "Passport"
-        case .insurancePolicy: return "Insurance policy"
-        case .bankAccount: return "Bank account"
-        }
+/// ID labels around the world: a new person starts with the ones common where this Mac is set up;
+/// the menu offers all of them, plus any label the user types.
+public enum IDLabels {
+    public static let byRegion: [String: [String]] = [
+        "US": ["Social Security number", "Driver's license", "Passport", "Health insurance", "Bank account"],
+        "IN": ["PAN", "Aadhaar", "Passport", "Insurance policy", "Bank account"],
+        "GB": ["National Insurance number", "Passport", "Driving licence", "NHS number", "Bank account"],
+        "CA": ["Social Insurance number", "Driver's licence", "Passport", "Health card", "Bank account"],
+        "AU": ["Tax file number", "Driver licence", "Passport", "Medicare", "Bank account"],
+    ]
+    public static let other = ["National ID", "Tax ID", "Passport", "Driver's license", "Insurance policy", "Bank account"]
+
+    /// Default rows for a new person, by region code ("US", "IN"…); anything else gets `other`.
+    public static func defaults(region: String?) -> [String] { region.flatMap { byRegion[$0.uppercased()] } ?? other }
+
+    /// Every label of every region, once, in a stable order (the Mac's own region first).
+    public static func all(region: String? = nil) -> [String] {
+        var out: [String] = []
+        let regions = ["US", "IN", "GB", "CA", "AU"]
+        for l in defaults(region: region) + regions.flatMap({ byRegion[$0]! }) + other where !out.contains(l) { out.append(l) }
+        return out
     }
 
-    /// Words that appear near this kind of number in documents.
-    var keywords: [String] {
-        switch self {
-        case .pan: return ["pan", "permanent account"]
-        case .aadhaar: return ["aadhaar", "aadhar", "uid", "uidai", "enrolment", "vid"]
-        case .passport: return ["passport", "file no"]
-        case .insurancePolicy: return ["policy", "certificate no", "member id", "insurance"]
-        case .bankAccount: return ["account", "a/c", "acct", "ac no", "card", "customer id"]
-        }
-    }
+    /// The old fixed kinds (before 1.0.1), by their stored key.
+    public static let legacy: [String: String] = ["pan": "PAN", "aadhaar": "Aadhaar", "passport": "Passport",
+                                                  "insurancePolicy": "Insurance policy", "bankAccount": "Bank account"]
+
+    /// Words that mark an ID number nearby in a document: every label, plus common abbreviations.
+    public static let keywords: [String] = {
+        var words = Set(all().map { $0.lowercased() })
+        words.formUnion(["ssn", "social security", "sin", "tfn", "ni number", "nino", "nhs", "medicare", "dl", "licence", "license",
+                         "passport", "file no", "aadhaar", "aadhar", "uid", "uidai", "vid", "enrolment", "pan", "permanent account",
+                         "policy", "certificate no", "member id", "insurance", "account", "a/c", "acct", "ac no", "card",
+                         "customer id", "iban", "id no", "id number", "national id", "tax id", "health card"])
+        return words.sorted()
+    }()
 }
 
 /// A family member. Lives only in the local index database.
@@ -34,13 +59,13 @@ public struct FamilyProfile: Codable, Hashable, Identifiable, Sendable {
     public var relationship: String
     public var dateOfBirth: Date?
     public var employerOrSchool: String
-    /// Last 4 characters only, never the full number.
-    public var identifiers: [IdentifierKind: String]
+    /// Labelled ID and account numbers: last 4 characters only, never the full number.
+    public var ids: [PersonID]
     public var emails: [String]
     public var phones: [String]
 
     public init(id: Int64 = 0, name: String, aliases: [String] = [], relationship: String = "", dateOfBirth: Date? = nil,
-                employerOrSchool: String = "", identifiers: [IdentifierKind: String] = [:],
+                employerOrSchool: String = "", ids: [PersonID] = [],
                 emails: [String] = [], phones: [String] = []) {
         self.id = id
         self.name = name
@@ -48,9 +73,47 @@ public struct FamilyProfile: Codable, Hashable, Identifiable, Sendable {
         self.relationship = relationship
         self.dateOfBirth = dateOfBirth
         self.employerOrSchool = employerOrSchool
-        self.identifiers = identifiers.mapValues(Self.lastFour)
+        self.ids = ids.map { var i = $0; i.last4 = Self.lastFour(i.last4); return i }
         self.emails = emails
         self.phones = phones
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, aliases, relationship, dateOfBirth, employerOrSchool, ids, identifiers, emails, phones
+    }
+
+    /// Reads both forms: labelled `ids`, and the fixed `identifiers` of versions before 1.0.1.
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(Int64.self, forKey: .id) ?? 0
+        name = try c.decode(String.self, forKey: .name)
+        aliases = try c.decodeIfPresent([String].self, forKey: .aliases) ?? []
+        relationship = try c.decodeIfPresent(String.self, forKey: .relationship) ?? ""
+        dateOfBirth = try c.decodeIfPresent(Date.self, forKey: .dateOfBirth)
+        employerOrSchool = try c.decodeIfPresent(String.self, forKey: .employerOrSchool) ?? ""
+        emails = try c.decodeIfPresent([String].self, forKey: .emails) ?? []
+        phones = try c.decodeIfPresent([String].self, forKey: .phones) ?? []
+        if let ids = try c.decodeIfPresent([PersonID].self, forKey: .ids) {
+            self.ids = ids
+        } else {
+            let old = (try? c.decodeIfPresent([String: String].self, forKey: .identifiers)) ?? [:]
+            let order = ["pan", "aadhaar", "passport", "insurancePolicy", "bankAccount"]
+            self.ids = old.sorted { (order.firstIndex(of: $0.key) ?? 99) < (order.firstIndex(of: $1.key) ?? 99) }
+                .map { PersonID(label: IDLabels.legacy[$0.key] ?? $0.key, number: $0.value) }
+        }
+    }
+
+    public func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(aliases, forKey: .aliases)
+        try c.encode(relationship, forKey: .relationship)
+        try c.encodeIfPresent(dateOfBirth, forKey: .dateOfBirth)
+        try c.encode(employerOrSchool, forKey: .employerOrSchool)
+        try c.encode(ids, forKey: .ids)
+        try c.encode(emails, forKey: .emails)
+        try c.encode(phones, forKey: .phones)
     }
 
     /// Keeps only the last 4 letters/digits of an ID or account number.
@@ -117,8 +180,14 @@ public struct PersonMatcher: Sendable {
             if let dob = p.dateOfBirth, Self.dateForms(dob).contains(where: { lower.contains($0) }) {
                 score += 3; reasons.append("date of birth")
             }
-            for (kind, last4) in p.identifiers where last4.count == 4 {
-                if Self.idEndingIn(last4, near: kind.keywords, in: lower) { score += 4; reasons.append(kind.label) }
+            // By the last 4, whatever the label: next to an ID word (SSN, passport, account…) it is
+            // strong; an ID-like number (masked or 6+ characters) ending in them alone is a hint.
+            for pid in p.ids where pid.last4.count == 4 {
+                if Self.idEndingIn(pid.last4, near: IDLabels.keywords, in: lower) {
+                    score += 4; reasons.append(pid.label)
+                } else if Self.idEndingIn(pid.last4, near: nil, in: lower) {
+                    score += 2; reasons.append(pid.label + " (last 4)")
+                }
             }
             if p.emails.contains(where: { !$0.isEmpty && lower.contains($0.lowercased()) }) {
                 score += 4; reasons.append("email")
@@ -175,7 +244,7 @@ public struct PersonMatcher: Sendable {
 
     /// True when a number/code ending in `last4` (e.g. "XXXX1234", "****1234", "ABCDE1234F") appears
     /// within 60 characters after an ID keyword.
-    static func idEndingIn(_ last4: String, near keywords: [String], in lowerText: String) -> Bool {
+    static func idEndingIn(_ last4: String, near keywords: [String]?, in lowerText: String) -> Bool {
         let target = last4.lowercased()
         let chars = Array(lowerText)
         var tokens: [(start: Int, text: String)] = []
@@ -194,6 +263,11 @@ public struct PersonMatcher: Sendable {
             } else { i += 1 }
         }
         for tok in tokens where tok.text.count >= 4 && tok.text.hasSuffix(target) && tok.text.contains(where: \.isNumber) {
+            guard let keywords else {
+                // No ID word: only an ID-looking token (masked, or 6+ characters) counts.
+                if tok.text.count >= 6 && (tok.text.contains("*") || tok.text.contains("x") || tok.text.count >= 8) { return true }
+                continue
+            }
             let from = max(0, tok.start - 60)
             let window = String(chars[from..<tok.start])
             if keywords.contains(where: { window.contains($0) }) { return true }
@@ -206,9 +280,9 @@ public struct PersonMatcher: Sendable {
 public enum DocumentLayout: String, Codable, CaseIterable, Sendable {
     /// Documents/Tax/file.pdf
     case topic
-    /// Documents/Amma/Tax/file.pdf
+    /// Documents/Emily/Tax/file.pdf
     case personTopic
-    /// Documents/Tax/Amma/file.pdf
+    /// Documents/Tax/Emily/file.pdf
     case topicPerson
 
     public var label: String {

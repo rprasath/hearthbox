@@ -12,7 +12,7 @@ struct GeneratedTopic {
     var summary: String
     @Guide(description: "How sure you are, from 0 (guessing) to 100 (certain).")
     var confidence: Int
-    @Guide(description: "A clear file name for this document without extension, max 8 words, starting with its date as yyyy-MM when known, e.g. '2024-03 HDFC Bank Statement' or 'Apollo Hospital Blood Test Report'. No slashes or colons.")
+    @Guide(description: "A clear file name for this document without extension, max 8 words, starting with its date as yyyy-MM when known, e.g. '2024-03 Chase Bank Statement' or 'Mercy Hospital Blood Test Report'. No slashes or colons.")
     var suggestedName: String
     @Guide(description: "Who the document is about: exactly one name from the list of family members, or 'Shared/Unknown' if it is about the whole family, someone else, or you cannot tell.")
     var person: String

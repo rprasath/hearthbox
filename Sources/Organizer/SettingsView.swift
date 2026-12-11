@@ -326,7 +326,7 @@ private struct PrivacySettings: View {
             Section("Spotlight") {
                 Toggle("Include tax, medical and ID documents in Spotlight",
                        isOn: Binding(get: { model.config.spotlightIncludesSensitive }, set: { model.setSpotlightIncludesSensitive($0) }))
-                Text("Off: documents about tax, health or identity, and any with an ID number (PAN, Aadhaar, passport, account numbers), stay out of Spotlight, where their text could show to anyone at this Mac. They are still found in Hearthbox's own search.")
+                Text("Off: documents about tax, health or identity, and any with an ID number (Social Security, national ID, passport, account numbers), stay out of Spotlight, where their text could show to anyone at this Mac. They are still found in Hearthbox's own search.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Your data") {

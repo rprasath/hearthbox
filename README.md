@@ -126,11 +126,16 @@ To sort, By person, Duplicates), **Mac Cleanup** (Free up space, Downloads & Des
   - **A second backup place**: another drive, or a folder that iCloud Drive or Google Drive keeps in sync. Each
     place has its own status card.
 - **Renames**: files with meaningless names (GUIDs, `IMG_1234`, `Scan 12`, `document(3)`, WhatsApp names…) get a
-  suggested clear name, e.g. `2024-03 HDFC Bank Statement.pdf`. Photos can optionally be renamed to their capture
+  suggested clear name, e.g. `2024-03 Chase Bank Statement.pdf`. Photos can optionally be renamed to their capture
   date (`2024-12-22 18.14.05.heic`, off by default).
 - **Family** (Documents → By person): a profile for each family member (name, aliases, relationship, date of birth, employer or school,
-  emails, phones, and the **last 4 characters only** of PAN, Aadhaar, passport, insurance policy and bank account
-  numbers). Documents get a **Person**: a deterministic matcher looks for these details first; only when it is
+  emails, phones, and ID and account numbers as labelled rows: **last 4 characters only**). A new person starts
+  with the rows common where the Mac is set up (US: Social Security number, driver's license, passport, health
+  insurance, bank account; UK, Canada, Australia and India their own; elsewhere national ID, tax ID, passport,
+  driver's license, insurance policy, bank account); **+ Add ID** offers all of them or a label of your own.
+  Documents are matched by those last 4 whatever the label, more strongly next to an ID word (SSN, SIN, TFN,
+  NI, passport, account…). ID numbers found in documents (US SSN, UK National Insurance, Canada SIN, India PAN
+  and Aadhaar, passports, IBAN, card numbers) are stored masked, last 4 only. Documents get a **Person**: a deterministic matcher looks for these details first; only when it is
   unsure does Apple Intelligence pick a person (it sees names, aliases and relationships, never IDs or contacts).
   The keyword engine uses the matcher only. Changing a profile re-checks documents in the background. You can
   set the person by hand; that choice is kept.
@@ -146,7 +151,7 @@ To sort, By person, Duplicates), **Mac Cleanup** (Free up space, Downloads & Des
 - **Organize Photos** sorts photos **and videos** by date (or event). The plan preview lists the folders the files
   come from: untick a folder, or single files, before you confirm.
 - **Plan preview**: every move, rename or tag shows a summary first (e.g. "Move 214 photos from Downloads to
-  Photos/2024 · Rename 12 files · Tag 40 files with Amma") and nothing changes until you confirm.
+  Photos/2024 · Rename 12 files · Tag 40 files with Emily") and nothing changes until you confirm.
 - **Files that belong together move together**: a Live Photo (`IMG_1.HEIC` + `IMG_1.MOV`), a RAW+JPEG pair
   (`DSC_1.NEF` + `DSC_1.JPG`) and sidecars (`.aae` edits, `.xmp`) always go to the same folder with the same new name,
   only the extension differs. If the photo stays, its companions stay too.
@@ -386,9 +391,9 @@ Search (sidebar, toolbar or ⌘F) finds photos and documents by what is in them,
 - **Documents:** the full text of every page (PDF, Word, RTF, text, Pages/Numbers/Keynote, Excel and
   PowerPoint), scanned pages read with OCR, names, organisations, places, dates, amounts, emails, phone
   numbers and ID numbers (stored masked, last 4 only), linked to Family profiles.
-- **Filters:** type `person:Arjun`, `place:Goa`, `kind:photos`, `topic:Finance`, `2023`, `2019-2021`,
+- **Filters:** type `person:Emily`, `place:Hawaii`, `kind:photos`, `topic:Finance`, `2023`, `2019-2021`,
   `from:2024-03 to:2024-05`, or pick them from the menus; they show as chips.
-- **Ask in plain English:** a sentence ("photos of Arjun with the dog in Goa last summer") is turned into
+- **Ask in plain English:** a sentence ("photos of Emily with the dog in Hawaii last summer") is turned into
   chips by Apple Intelligence when the Mac has it, otherwise by simple rules. Press Return or click Ask.
 - **Spotlight:** results also appear in Spotlight and open in Hearthbox (Search settings → Show in Spotlight).
 - **Leave folders out** (Search settings): their files' text and contents are never read.
@@ -407,7 +412,7 @@ Requires macOS 14+ and Xcode 16+ (Xcode 26 for Apple Intelligence). Build with X
 ```sh
 swift test             # core engine tests
 swift run Hearthbox    # run the app
-scripts/make-app.sh    # dist/Hearthbox.app + Hearthbox-<version>.zip + .dmg (VERSION=1.0.0 to override)
+scripts/make-app.sh    # dist/Hearthbox.app + Hearthbox-<version>.zip + .dmg (VERSION=1.0.1 to override)
 ```
 
 Releases: pushing a tag `v*` runs `.github/workflows/release.yml`, which tests, builds and attaches the zip and DMG
@@ -466,8 +471,8 @@ Unit tests never use the data folder: they work on in-memory or temporary databa
   confirmation.
 - Sharing with your other Macs is off until you turn it on; what is shared is encrypted with your family
   passphrase before it reaches iCloud Drive.
-- Documents about tax, health or identity, and any with an ID number in them (PAN, Aadhaar, passport, account
-  numbers), are kept **out of Spotlight** by default, where their text would show to anyone at the Mac. They stay
+- Documents about tax, health or identity, and any with an ID number in them (Social Security, national ID,
+  passport, account numbers), are kept **out of Spotlight** by default, where their text would show to anyone at the Mac. They stay
   searchable inside Hearthbox. Settings > Privacy can include them.
 - The data folder (`~/Library/Application Support/Hearthbox`) is readable only by your user account (folder 0700,
   index and settings 0600).

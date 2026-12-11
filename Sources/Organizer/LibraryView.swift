@@ -138,7 +138,7 @@ struct LibraryView: View {
                 .frame(minWidth: 860, minHeight: 560)
         }
         .alert("Name this event", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("e.g. Goa trip", text: $newName)
+            TextField("e.g. Yosemite trip", text: $newName)
             Button("Save") {
                 if let e = renaming { model.config.eventNames[e.id] = newName }
                 renaming = nil

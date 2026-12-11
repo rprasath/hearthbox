@@ -57,7 +57,7 @@ struct SearchView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search photos and documents: beach, Arjun dog, Amma Goa 2023, HDFC, blood test…", text: $text)
+                TextField("Search photos and documents: beach, Max dog, Mom Hawaii 2023, Chase, blood test…", text: $text)
                     .textFieldStyle(.plain)
                     .font(.title3)
                     .focused($fieldFocused)
@@ -228,7 +228,7 @@ struct SearchView: View {
         VStack(spacing: 10) {
             Image(systemName: "magnifyingglass").font(.system(size: 40)).foregroundStyle(.tertiary)
             Text("Search everything by what's in it").font(.title3)
-            Text("Things in photos (dog, beach, cake), text in photos and documents, people, places and dates.\nTry: \"Arjun dog\", \"Amma Goa 2023\", \"HDFC\", \"blood test\", person:Arjun kind:documents")
+            Text("Things in photos (dog, beach, cake), text in photos and documents, people, places and dates.\nTry: \"Max dog\", \"Mom Hawaii 2023\", \"Chase\", \"blood test\", person:Emily kind:documents")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary)
             let q = model.queue
             if q.pendingPhotoContent + q.pendingDocumentText + q.pendingSearch > 0 {
