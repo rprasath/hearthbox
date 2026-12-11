@@ -191,12 +191,13 @@ public enum BackupVersions {
 extension BackupEngine {
     /// Files in the roots that the index does not keep (other kinds), walked with the scanner's rules
     /// (no hidden, system, cache, package or excluded folders; no half-finished downloads).
-    public static func otherFiles(roots: [String], indexed: Set<String>, excludedPaths: Set<String>,
-                                  isCancelled: (@Sendable () -> Bool)? = nil) -> [(path: String, root: String, size: Int64, modified: Date)] {
-        var out: [(String, String, Int64, Date)] = []
+    public static func otherFiles(roots: [String], indexed: Set<String>, excludedPaths: Set<String>, codeProjects: Bool = false,
+                                  isCancelled: (@Sendable () -> Bool)? = nil) -> [(path: String, root: String, size: Int64, modified: Date, inProject: Bool)] {
+        var out: [(String, String, Int64, Date, Bool)] = []
         let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .isPackageKey, .isHiddenKey]
         guard let scratch = try? FileIndex.inMemory() else { return [] }
         let scanner = Scanner(index: scratch, excludedPaths: excludedPaths)
+        var projects: [String] = []
         for root in roots {
             guard let walker = FileManager.default.enumerator(at: URL(fileURLWithPath: root), includingPropertiesForKeys: keys,
                                                               options: [.skipsHiddenFiles, .skipsPackageDescendants],
@@ -207,6 +208,15 @@ extension BackupEngine {
                 let path = url.standardizedFileURL.path
                 if v.isDirectory == true {
                     if DocumentPackages.isDocument(url) { walker.skipDescendants(); continue }
+                    if projects.contains(where: { path.hasPrefix($0 + "/") }) {
+                        // Inside a code project being backed up: no build output or dependencies.
+                        if ScanUnits.buildFolders.contains(url.lastPathComponent) { walker.skipDescendants() }
+                        continue
+                    }
+                    if path != root, let unit = ScanUnits.detect(path) {
+                        if unit.0 == .code && codeProjects { projects.append(path) } else { walker.skipDescendants() }
+                        continue
+                    }
                     if scanner.shouldSkipFolder(path: path, name: url.lastPathComponent, isPackage: v.isPackage == true,
                                                 isHidden: v.isHidden == true, root: root) { walker.skipDescendants() }
                     continue
@@ -214,16 +224,17 @@ extension BackupEngine {
                 guard v.isRegularFile == true, v.isHidden != true, !indexed.contains(path),
                       !FolderWatchPlanner.partialExtensions.contains(url.pathExtension.lowercased()),
                       !url.lastPathComponent.hasSuffix(".organizer-partial") else { continue }
-                out.append((path, root, Int64(v.fileSize ?? 0), v.contentModificationDate ?? .distantPast))
+                out.append((path, root, Int64(v.fileSize ?? 0), v.contentModificationDate ?? .distantPast,
+                            projects.contains { path.hasPrefix($0 + "/") }))
             }
         }
-        return out.map { (path: $0.0, root: $0.1, size: $0.2, modified: $0.3) }
+        return out.map { (path: $0.0, root: $0.1, size: $0.2, modified: $0.3, inProject: $0.4) }
     }
 
     /// Backs up files of other kinds. Unchanged files (same size and date as last time) are skipped;
     /// a changed one keeps its previous copy as a version. Returns how many were copied.
     public func runOtherFiles(roots: [String], destRoot: String, indexed: Set<String>, excludedPaths: Set<String>,
-                              isCancelled: (@Sendable () -> Bool)? = nil, failed: inout [String]) throws -> Int {
+                              codeProjects: Bool = false, onlyInsideProjects: Bool = false, isCancelled: (@Sendable () -> Bool)? = nil, failed: inout [String]) throws -> Int {
         let fm = FileManager.default
         let names = Self.destinationNames(for: roots)
         var known: [String: (size: Int64, modified: Double)] = [:]
@@ -231,8 +242,10 @@ extension BackupEngine {
             if let p = r.string("path") { known[p] = (r.int("size") ?? -1, r.double("modified") ?? 0) }
         }
         var copied = 0
-        for f in Self.otherFiles(roots: roots, indexed: indexed, excludedPaths: excludedPaths, isCancelled: isCancelled) {
+        for f in Self.otherFiles(roots: roots, indexed: indexed, excludedPaths: excludedPaths, codeProjects: codeProjects,
+                                 isCancelled: isCancelled) {
             if isCancelled?() == true { break }
+            if onlyInsideProjects, !f.inProject { continue }
             let rel = String(f.path.dropFirst(f.root.count + 1))
             let dest = (destRoot as NSString).appendingPathComponent("\(names[f.root] ?? (f.root as NSString).lastPathComponent)/\(rel)")
             if let k = known[f.path], k.size == f.size, abs(k.modified - f.modified.timeIntervalSince1970) < 1, fm.fileExists(atPath: dest) { continue }

@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The tabs of Hearthbox > Settings… (⌘,). Other screens link here instead of repeating controls.
 enum SettingsTab: String, CaseIterable {
-    case general, automations, aiSearch, backup, privacy, review
+    case general, background, automations, aiSearch, backup, privacy, review
 }
 
 struct SettingsView: View {
@@ -14,6 +14,7 @@ struct SettingsView: View {
     var body: some View {
         TabView(selection: $tab) {
             GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsTab.general.rawValue)
+            BackgroundWorkSettings().tabItem { Label("Background Work", systemImage: "gearshape.2") }.tag(SettingsTab.background.rawValue)
             AutomationsSettings().tabItem { Label("Automations", systemImage: "wand.and.stars") }.tag(SettingsTab.automations.rawValue)
             AISearchSettings().tabItem { Label("AI & Search", systemImage: "sparkle.magnifyingglass") }.tag(SettingsTab.aiSearch.rawValue)
             BackupSettings().tabItem { Label("Backup", systemImage: "externaldrive.badge.checkmark") }.tag(SettingsTab.backup.rawValue)
@@ -48,36 +49,68 @@ struct FolderListEditor: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(model.config.folders) { f in
-                HStack(spacing: 10) {
-                    Image(systemName: f.isExternal ? "externaldrive" : "folder").foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(f.name)
-                        Text((f.path as NSString).abbreviatingWithTildeInPath).font(.caption).foregroundStyle(.secondary)
-                            .lineLimit(1).truncationMode(.middle)
-                    }
-                    Spacer()
-                    if model.deniedFolders.contains(where: { $0 == f.path || $0.hasPrefix(f.path + "/") }) {
-                        Label("No access", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
-                            .help("macOS is not letting Hearthbox read all of this folder. See below for how to allow it.")
-                    }
-                    Text(f.role.label).font(.caption).padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(Capsule().fill(Color.secondary.opacity(0.15)))
-                    Button { model.removeFolder(f) } label: { Image(systemName: "minus.circle") }
-                        .buttonStyle(.borderless).accessibilityLabel("Remove \(f.name)")
+        VStack(alignment: .leading, spacing: 8) {
+            FolderTreePicker()
+            ApplePhotosToggle()
+            HStack {
+                Button("Add Another Folder…") { model.pickFolder(role: .everything) }
+                    .help("A folder that is not in the list above, such as one on a network drive")
+                if let b = model.config.backupFolder {
+                    Label("Backup: \((b.path as NSString).abbreviatingWithTildeInPath)", systemImage: "externaldrive.badge.checkmark")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
+                Spacer()
+                Button("Backup Drive…") { model.pickFolder(role: .backup) }
             }
-            Menu("Add Folder") {
-                Button("Scan my whole Mac…") { model.addWholeMac() }
-                Divider()
-                Button("Photos folder…") { model.pickFolder(role: .photos) }
-                Button("Documents folder…") { model.pickFolder(role: .documents) }
-                Button("Backup drive…") { model.pickFolder(role: .backup) }
-            }
-            .fixedSize()
+            ScanUnitsSummary()
             if !model.deniedFolders.isEmpty { AccessDeniedHelp(denied: model.deniedFolders) }
         }
+    }
+}
+
+/// "Left out: 12 code projects (3.1 GB), 1 Photos library": folders kept whole, and the code backup choice.
+struct ScanUnitsSummary: View {
+    @EnvironmentObject var model: AppModel
+    @State private var showList = false
+
+    var body: some View {
+        if !model.scanUnits.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Image(systemName: "shippingbox").foregroundStyle(.secondary)
+                    Text(summary).font(.callout)
+                    Button(showList ? "Hide" : "Show") { showList.toggle() }.buttonStyle(.link)
+                }
+                if showList {
+                    ForEach(model.scanUnits) { u in
+                        HStack {
+                            Text(u.name).lineLimit(1)
+                            Text(u.label).font(.caption).foregroundStyle(.secondary)
+                            Spacer()
+                            Text(ByteCountFormatter.string(fromByteCount: u.size, countStyle: .file) + (u.sizeCapped ? "+" : ""))
+                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                        .help(u.path)
+                    }
+                    .padding(.leading, 24)
+                }
+                if model.scanUnits.contains(where: { $0.kind == .code }) {
+                    Toggle("I write software: back up my code projects (never organized; build output is skipped)",
+                           isOn: Binding(get: { model.config.backupCodeProjects },
+                                         set: { model.config.backupCodeProjects = $0; model.saveConfig() }))
+                }
+            }
+        }
+    }
+
+    private var summary: String {
+        let groups = Dictionary(grouping: model.scanUnits, by: \.kind)
+        var parts: [String] = []
+        if let c = groups[.code] { parts.append("\(c.count) code project\(c.count == 1 ? "" : "s")") }
+        if let a = groups[.appLibrary] { parts.append(a.count == 1 ? "1 app library (\(a[0].label))" : "\(a.count) app libraries") }
+        if let v = groups[.virtualMachine] { parts.append("\(v.count) virtual machine\(v.count == 1 ? "" : "s")") }
+        let bytes = model.scanUnits.reduce(Int64(0)) { $0 + $1.size }
+        return "Kept whole, not organized: " + parts.joined(separator: ", ") + " (\(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)))"
     }
 }
 

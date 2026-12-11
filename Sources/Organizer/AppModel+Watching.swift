@@ -63,11 +63,13 @@ extension AppModel {
         watchUpdateRunning = true
         let index = self.index
         let byRoot = Dictionary(grouping: actions, by: \.root)
+        let explicit = config.explicitScanPaths
         let excluded = Dictionary(uniqueKeysWithValues: byRoot.keys.map { ($0, config.excludedPaths(whenScanning: $0)) })
         Task.detached(priority: .utility) {
             var total = ScanResult()
             for (root, list) in byRoot {
-                let scanner = Scanner(index: index, excludedPaths: excluded[root] ?? [], minPhotoBytes: Scanner.iconSizeLimit)
+                var scanner = Scanner(index: index, excludedPaths: excluded[root] ?? [], minPhotoBytes: Scanner.iconSizeLimit)
+                scanner.explicitPaths = explicit
                 if let r = try? scanner.update(paths: list.map(\.path), root: URL(fileURLWithPath: root)) {
                     total.added += r.added; total.changed += r.changed; total.removed += r.removed
                 }

@@ -96,7 +96,7 @@ public struct BackupEngine: Sendable {
     }
 
     public func run(roots: [String], destRoot: String, verifyFraction: Double = 1.0 / 30,
-                    allFiles: Bool = false, excludedPaths: Set<String> = [],
+                    allFiles: Bool = false, codeProjects: Bool = false, excludedPaths: Set<String> = [],
                     versionPolicy: VersionPolicy? = VersionPolicy(),
                     progress: (@Sendable (Int, Int, String) -> Void)? = nil,
                     isCancelled: (@Sendable () -> Bool)? = nil) throws -> BackupReport {
@@ -155,9 +155,11 @@ public struct BackupEngine: Sendable {
             }
         }
 
-        if allFiles, isCancelled?() != true {
+        if allFiles || codeProjects, isCancelled?() != true {
             progress?(todo.count, todo.count, "Other files")
+            // With only code projects on, ordinary other files are not wanted: only files inside projects.
             report.copied += try runOtherFiles(roots: roots, destRoot: destRoot, indexed: livePaths, excludedPaths: excludedPaths,
+                                               codeProjects: codeProjects, onlyInsideProjects: !allFiles,
                                                isCancelled: isCancelled, failed: &report.failed)
         }
         if let versionPolicy, isCancelled?() != true {

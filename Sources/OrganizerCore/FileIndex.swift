@@ -63,6 +63,7 @@ public final class FileIndex: @unchecked Sendable {
         try migrateToVersion6()
         try migrateToVersion7()
         try migrateToVersion8()
+        try migrateToVersion9()
         try db.execute("PRAGMA user_version=\(Self.currentSchemaVersion)")
     }
 
@@ -75,7 +76,8 @@ public final class FileIndex: @unchecked Sendable {
     /// 4: favourites, shot scores and stacks, family marks, albums, places, video lengths.
     /// 5: search. 6: crash-safe move journal (pending/done) and a label per batch (History).
     /// 7: the Apple Photos library as a separate, read-only source. 8: important dates in documents; backup of other files; restore journal.
-    public static let currentSchemaVersion = 8
+    /// 9: folders kept whole (code projects, app libraries, virtual machines).
+    public static let currentSchemaVersion = 9
 
     func migrateToVersion7() throws {
         try db.execute("""
@@ -124,8 +126,13 @@ public final class FileIndex: @unchecked Sendable {
     // MARK: Background queue
 
     /// Files still waiting for a fingerprint, oldest first.
-    public func filesNeedingFingerprint(limit: Int) throws -> [IndexedFile] {
-        try db.query("SELECT * FROM files WHERE fingerprinted IS NULL ORDER BY seen, path LIMIT ?", [limit]).map(Self.decode)
+    public func filesNeedingFingerprint(limit: Int, kinds: Set<FileKind>? = nil) throws -> [IndexedFile] {
+        guard let kinds else {
+            return try db.query("SELECT * FROM files WHERE fingerprinted IS NULL ORDER BY seen, path LIMIT ?", [limit]).map(Self.decode)
+        }
+        let marks = kinds.map { _ in "?" }.joined(separator: ",")
+        return try db.query("SELECT * FROM files WHERE fingerprinted IS NULL AND kind IN (\(marks)) ORDER BY seen, path LIMIT ?",
+                            kinds.map(\.rawValue).sorted() + [limit]).map(Self.decode)
     }
 
     public func pendingFingerprintCount() throws -> Int {

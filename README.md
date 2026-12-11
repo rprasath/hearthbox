@@ -185,6 +185,30 @@ every external drive as **Photos & documents** folders. The scanner skips:
 
 Only photos, videos and documents are indexed.
 
+## Choosing folders, and what is left out
+
+Setup and Settings > General show a folder tree: this Mac's home folder, iCloud Drive and each
+drive. Tick a folder to include everything in it, including folders made later; untick a folder
+inside to leave it out (the parent then shows a dash). A new library starts with Pictures,
+Documents, Desktop and iCloud Drive ticked. Each row shows its size and how many photos, videos and
+documents it holds, worked out from file names and sizes only. Desktop, Documents, Downloads,
+iCloud Drive and drives are only read once you tick them, because macOS asks first.
+
+Some folders are kept whole rather than looked through:
+
+- **Code projects**: a folder with a `.sln`, `.csproj`, `package.json`, `Package.swift`,
+  `.xcodeproj`, `pom.xml`, `build.gradle`, `Cargo.toml`, `go.mod`, `pyproject.toml`, `setup.py`,
+  `CMakeLists.txt`, `Gemfile`, `composer.json` or a `.git` folder. Nothing inside is indexed,
+  organized or shown. Turn on "I write software: back up my code projects" to back them up
+  (build output such as `bin`, `obj`, `build`, `dist`, `target` and `node_modules` is skipped).
+- **App libraries**: Photos, Music, Lightroom, iMovie, Final Cut Pro, Logic and GarageBand libraries.
+- **Virtual machines**: Parallels, VMware, UTM and VirtualBox.
+- Time Machine and Hearthbox's own backup folders.
+
+They are listed under the tree with their sizes. A folder you tick yourself is always scanned.
+Upgrading to 0.5 takes files an older version indexed inside such folders out of the index; the
+files themselves are not touched.
+
 ## Two-phase scanning
 
 1. **Quick scan** (minutes): lists every file with its size, date and photo details (EXIF date, size, GPS). The
@@ -194,6 +218,30 @@ Only photos, videos and documents are indexed.
    sidebar or toolbar. Progress lives in the database, so it resumes after a restart. Changed files go back into
    the queue. On macOS 27 it also finds faces in photos. Duplicates and backup only use files that have a fingerprint and say how many are still waiting.
    The Documents screen fills in as results arrive.
+
+## Background work: what runs when
+
+After the quick scan, background work runs at low priority in small batches. It waits while Low Power Mode is on
+and stops when you press Pause. Settings > Background Work (also the menu next to Pause) controls it:
+
+- **Priority**
+  - **Balanced** (default): jobs take turns in this order: fingerprints, search entries, thumbnails, AI reading of
+    documents, faces, photo quality, video lengths, document text and OCR, important dates, what is in photos, place
+    names. Fingerprints no longer have to finish for every file first, so documents are read while videos are
+    still being fingerprinted. Duplicates and backup still use only fingerprinted files.
+  - **Documents first**: document fingerprints and document jobs run first, in bigger batches. Photo jobs run when
+    documents have nothing left, and every 4th round so they never stall.
+  - **Photos first**: the same, the other way round.
+- **Switches**: turn off fingerprints, thumbnails, AI document sorting, document text and OCR, important dates,
+  faces, photo quality and similar shots, or what is in photos. A job that is off shows as "Off" in the status,
+  not as waiting. Search entries are always on; place names keep their own setting under Privacy.
+- **Speed**
+  - **Gentle** (default): one job at a time.
+  - **Faster**: a documents lane and a photos lane run side by side, only while the Mac is plugged in. On battery,
+    in Low Power Mode or when the Mac is hot it drops back to one lane by itself. Each job belongs to one lane, so
+    no file is worked on twice, and database writes go one at a time.
+
+Today and the status bar show what is running now, per lane.
 
 ## AI
 

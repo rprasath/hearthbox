@@ -46,19 +46,8 @@ private struct ChooseFoldersStep: View {
             Text("Pick the folders and drives that hold your photos and documents. Hearthbox only looks inside folders you choose, and nothing moves until you approve a plan.")
                 .foregroundStyle(.secondary)
         }
-        HStack {
-            Button { model.addWholeMac() } label: { Label("Scan my whole Mac", systemImage: "desktopcomputer") }
-                .help("Your home folder and any external drives. Apps, Library, caches and system files are skipped.")
-            Button { model.pickFolder(role: .photos) } label: { Label("Add photos folder", systemImage: "photo") }
-            Button { model.pickFolder(role: .documents) } label: { Label("Add documents folder", systemImage: "doc") }
-            Button { model.pickFolder(role: .backup) } label: { Label("Backup drive", systemImage: "externaldrive") }
-        }
-        if !model.config.folders.isEmpty {
-            FolderListEditor()
-                .padding(12)
-                .background(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.25)))
-        }
-        VStack(alignment: .leading, spacing: 4) { ApplePhotosToggle() }
+        FolderListEditor()
+            .onAppear { model.applyDefaultFolderTicksIfNew() }
 
         let prompts = FolderAccess.promptedLocations(for: sources, home: home)
         if !prompts.isEmpty {

@@ -16,6 +16,20 @@ struct TodayView: View {
                     Spacer()
                     ScanWithIPhoneButton().fixedSize()
                 }
+                if let q = model.queue.label(paused: model.config.backgroundPaused) {
+                    HStack(spacing: 8) {
+                        if model.queue.running && !model.config.backgroundPaused { ProgressView().controlSize(.small) }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(q).font(.callout)
+                            Text(backgroundOrder).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        BackgroundWorkMenu()
+                        PauseResumeButton()
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.07)))
+                }
                 if !model.upcomingDates.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Label("Coming up", systemImage: "calendar").font(.headline)
@@ -39,6 +53,20 @@ struct TodayView: View {
         }
         .navigationTitle("Today")
         .onAppear { if !model.reviewLoaded { model.loadReview() } }
+    }
+
+    /// "Documents first · two lanes (plugged in)": the order background work follows.
+    private var backgroundOrder: String {
+        let c = model.config
+        var parts = [c.backgroundPriority.label]
+        if c.backgroundSpeed == .faster {
+            parts.append(model.queue.twoLanes ? "two lanes (documents and photos side by side)" : "one lane until the Mac is plugged in")
+        }
+        let order = BackgroundScheduler(priority: c.backgroundPriority, off: c.backgroundOff, lookUpPlaces: c.lookUpPlaceNames)
+            .groups(lane: nil)
+        let names = (order.first + order.then).map(\.label)
+        if !names.isEmpty { parts.append("then " + names.prefix(4).joined(separator: ", ") + (names.count > 4 ? "…" : "")) }
+        return parts.joined(separator: " · ")
     }
 
     private func card(_ c: TodayCard) -> some View {

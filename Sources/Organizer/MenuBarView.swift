@@ -64,6 +64,7 @@ struct MenuBarView: View {
                 Text(paused ? "Background work is paused" : "All caught up").font(.callout)
             }
             Spacer()
+            BackgroundWorkMenu()
             Button(paused ? "Resume" : "Pause") {
                 if paused { model.resumeBackgroundWork() } else { model.pauseBackgroundWork() }
             }

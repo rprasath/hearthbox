@@ -152,6 +152,7 @@ struct BackgroundWorkFooter: View {
                 HStack(spacing: 6) {
                     Text(label).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     Spacer()
+                    BackgroundWorkMenu()
                     PauseResumeButton()
                 }
                 if let f = model.queue.fraction { ProgressView(value: f).controlSize(.small) }

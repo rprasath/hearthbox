@@ -52,6 +52,14 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
     public var eventGapHours: Double = 8
     public var topics: [String] = Topics.defaults
     public var autoBackupWhenDriveConnected = true
+    /// Background work: what comes first, which jobs run, and one or two lanes.
+    public var backgroundPriority: WorkPriority = .balanced
+    public var backgroundSpeed: WorkSpeed = .gentle
+    public var backgroundOff: Set<BackgroundToggle> = []
+    /// Folders unticked inside ticked ones (not scanned).
+    public var scanExcludedFolders: [String] = []
+    /// "I write software": back up code projects (without build output). They are never organized.
+    public var backupCodeProjects = false
     /// Back up every file in the chosen folders, not only photos, videos and documents. Off by default.
     public var backupAllFiles = false
     /// Earlier copies of changed files are always kept on the drive (Versions); when on, they are thinned by `versionPolicy`.
@@ -124,7 +132,7 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
              autoTrashReview, checkForUpdates, backupVerifyFraction, spotlightIncludesSensitive,
              watchFolders, inboxFolders, inboxRules, includeApplePhotos, notifyBackup, notifyAutomation,
              notifyBackupOverdue, notifyImportantDates, showMenuBarExtra, keepRunningInMenuBar,
-             backupAllFiles, pruneVersions, versionPolicy, extraBackupFolders
+             backupAllFiles, pruneVersions, versionPolicy, extraBackupFolders, backgroundPriority, backgroundSpeed, backgroundOff, scanExcludedFolders, backupCodeProjects
     }
 
     /// Reads settings saved by any earlier version: missing keys keep their defaults.
@@ -160,6 +168,11 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
         notifyBackupOverdue = try c.decodeIfPresent(Bool.self, forKey: .notifyBackupOverdue) ?? d.notifyBackupOverdue
         notifyImportantDates = try c.decodeIfPresent(Bool.self, forKey: .notifyImportantDates) ?? d.notifyImportantDates
         backupAllFiles = try c.decodeIfPresent(Bool.self, forKey: .backupAllFiles) ?? d.backupAllFiles
+        backgroundPriority = (try? c.decodeIfPresent(WorkPriority.self, forKey: .backgroundPriority)) ?? d.backgroundPriority
+        backgroundSpeed = (try? c.decodeIfPresent(WorkSpeed.self, forKey: .backgroundSpeed)) ?? d.backgroundSpeed
+        scanExcludedFolders = try c.decodeIfPresent([String].self, forKey: .scanExcludedFolders) ?? d.scanExcludedFolders
+        backupCodeProjects = try c.decodeIfPresent(Bool.self, forKey: .backupCodeProjects) ?? d.backupCodeProjects
+        backgroundOff = (try? c.decodeIfPresent(Set<BackgroundToggle>.self, forKey: .backgroundOff)) ?? d.backgroundOff
         pruneVersions = try c.decodeIfPresent(Bool.self, forKey: .pruneVersions) ?? d.pruneVersions
         versionPolicy = try c.decodeIfPresent(VersionPolicy.self, forKey: .versionPolicy) ?? d.versionPolicy
         extraBackupFolders = try c.decodeIfPresent([String].self, forKey: .extraBackupFolders) ?? d.extraBackupFolders
@@ -169,6 +182,14 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
 
     public var photoRoots: [String] { folders.filter { $0.role.holdsPhotos }.map(\.path) }
     public var documentRoots: [String] { folders.filter { $0.role.holdsDocuments }.map(\.path) }
+    /// The background-work rules from these settings.
+    /// Folders you ticked yourself: never left out as a code project, app library or VM.
+    public var explicitScanPaths: Set<String> { Set(folders.map(\.path)) }
+
+    public var backgroundScheduler: BackgroundScheduler {
+        BackgroundScheduler(priority: backgroundPriority, speed: backgroundSpeed, off: backgroundOff, lookUpPlaces: lookUpPlaceNames)
+    }
+
     public var sourceRoots: [String] { folders.filter { $0.role != .backup }.map(\.path) + (libraryPath.map { [$0] } ?? []) }
     public var backupFolder: SourceFolder? { folders.first { $0.role == .backup } }
     /// Every backup destination: the drive, then any extra ones.
@@ -227,6 +248,7 @@ public struct LibraryConfig: Codable, Sendable, Equatable {
         for other in sourceRoots where other != root && other.hasPrefix(root + "/") { out.insert(other) }
         for b in backupPaths { out.insert(b) }
         for r in reviewRoots { out.insert(r) }
+        out.formUnion(scanRules.excluded(under: root))
         return out
     }
 

@@ -47,15 +47,48 @@ struct QueueProgress: Equatable {
     var pendingDates = 0
     var running = false
     var phase: Phase?
+    /// What each lane is doing now (one entry with one lane).
+    var lanes: [BackgroundJob.Lane: BackgroundJob] = [:]
+    var twoLanes = false
+    /// Switches that are off: their pending work is shown as off, not as stuck.
+    var off: Set<BackgroundToggle> = []
+    var lookUpPlaces = false
     var waitingForLowPower = false
 
-    var hasWork: Bool { pendingFingerprints > 0 || pendingDocuments > 0 || pendingFaces > 0 || pendingThumbnails > 0
-        || pendingScores > 0 || pendingPlaces > 0 || stacksPending || pendingSearch > 0 || pendingPhotoContent > 0
-        || pendingDocumentText > 0 || pendingDates > 0 }
+    func on(_ t: BackgroundToggle) -> Bool { !off.contains(t) }
+
+    /// Work left that is switched on (switched-off work is not waited for).
+    var hasWork: Bool {
+        (on(.fingerprints) && pendingFingerprints > 0) || (on(.aiSorting) && pendingDocuments > 0) || (on(.faces) && pendingFaces > 0)
+            || (on(.thumbnails) && pendingThumbnails > 0) || (on(.photoQuality) && (pendingScores > 0 || stacksPending))
+            || (lookUpPlaces && pendingPlaces > 0) || pendingSearch > 0 || (on(.photoContent) && pendingPhotoContent > 0)
+            || (on(.documentText) && pendingDocumentText > 0) || (on(.importantDates) && pendingDates > 0)
+    }
+
+    /// "Off: faces (1,200), thumbnails (300)": pending work whose switch is off.
+    var offSummary: String? {
+        let items: [(BackgroundToggle, Int)] = [(.fingerprints, pendingFingerprints), (.aiSorting, pendingDocuments), (.faces, pendingFaces),
+                                                (.thumbnails, pendingThumbnails), (.photoQuality, pendingScores),
+                                                (.photoContent, pendingPhotoContent), (.documentText, pendingDocumentText),
+                                                (.importantDates, pendingDates)]
+        let parts = items.filter { off.contains($0.0) && $0.1 > 0 }.map { "\($0.0.label.lowercased()) (\($0.1.formatted()))" }
+        return parts.isEmpty ? nil : "Off: " + parts.joined(separator: ", ")
+    }
+
+    /// "Documents: Reading document text · Photos: Preparing thumbnails" while two lanes run.
+    var laneLabel: String? {
+        guard running, !lanes.isEmpty else { return nil }
+        if twoLanes {
+            return [BackgroundJob.Lane.documents, .photos].compactMap { l in
+                lanes[l].map { "\(l == .documents ? "Documents" : "Photos"): \($0.label)" }
+            }.joined(separator: " · ")
+        }
+        return lanes.values.first?.label
+    }
 
     /// "Fingerprinting 1,203 of 48,000" / "AI reading documents 210 of 3,100".
     func label(paused: Bool) -> String? {
-        guard hasWork else { return nil }
+        guard hasWork else { return offSummary.map { paused ? "Paused · " + $0 : $0 } }
         if waitingForLowPower { return "Waiting: Low Power Mode is on" }
         let fp = "Fingerprinting \((totalFiles - pendingFingerprints).formatted()) of \(totalFiles.formatted())"
         let ai = "AI reading documents \((totalDocuments - pendingDocuments).formatted()) of \(totalDocuments.formatted())"
@@ -82,7 +115,10 @@ struct QueueProgress: Equatable {
             : pendingDocumentText > 0 ? docText : pendingPhotoContent > 0 ? content : pendingSearch > 0 ? search
             : pendingDates > 0 ? "Finding important dates" : "Grouping similar shots"
         }
-        return paused ? "Paused · " + text : text
+        // With one lane the detailed counts ("… 210 of 3,100") read better than the bare job name.
+        var shown = twoLanes ? (laneLabel ?? text) : text
+        if let o = offSummary { shown += " · " + o }
+        return paused ? "Paused · " + shown : shown
     }
 
     var fraction: Double? {
@@ -98,6 +134,12 @@ struct QueueProgress: Equatable {
         case .faces: return totalPhotos == 0 ? nil : Double(totalPhotos - pendingFaces) / Double(totalPhotos)
         }
     }
+}
+
+/// Lets background tasks reach the model without keeping it alive.
+final class WeakModel: @unchecked Sendable {
+    weak var model: AppModel?
+    init(_ model: AppModel) { self.model = model }
 }
 
 /// App state shared by every screen. Heavy work runs off the main thread.
@@ -201,6 +243,9 @@ final class AppModel: ObservableObject {
     /// Makes grid thumbnails ahead of time in the background queue.
     let thumbnailMaker: ThumbnailPregenerator
 
+    /// Folders kept whole: code projects, app libraries, virtual machines.
+    @Published var scanUnits: [ScanUnit] = []
+
     init() {
         config = LibraryConfig.load()
         let dbURL = LibraryConfig.supportDirectory.appendingPathComponent("index.sqlite")
@@ -220,6 +265,8 @@ final class AppModel: ObservableObject {
         resolveBookmarks()
         restoreLastUndo()
         reloadFromIndex()
+        reloadScanUnits()
+        leaveOutCodeProjectsOnce()
         watchForBackupDrive()
         // Resume fingerprinting and AI reading where the last session stopped.
         startBackgroundWork()
@@ -393,11 +440,13 @@ final class AppModel: ObservableObject {
         guard !roots.isEmpty, activity == nil else { return }
         activity = "Scanning your folders…"
         let index = self.index
+        let explicit = config.explicitScanPaths
         let excluded = Dictionary(uniqueKeysWithValues: roots.map { ($0, config.excludedPaths(whenScanning: $0)) })
         Task.detached(priority: .userInitiated) {
             var total = ScanResult()
             for root in roots {
-                let scanner = Scanner(index: index, excludedPaths: excluded[root] ?? [], minPhotoBytes: Scanner.iconSizeLimit)
+                var scanner = Scanner(index: index, excludedPaths: excluded[root] ?? [], minPhotoBytes: Scanner.iconSizeLimit)
+                scanner.explicitPaths = explicit
                 let r = (try? scanner.scan(root: URL(fileURLWithPath: root)) { p in
                     Task { @MainActor in self.activity = "Scanning \((p.root as NSString).lastPathComponent): \(p.filesSeen) files" }
                 }) ?? ScanResult()
@@ -408,6 +457,7 @@ final class AppModel: ObservableObject {
             await MainActor.run {
                 self.activity = nil
                 self.reloadFromIndex()
+                self.reloadScanUnits()
                 self.lastMessage = "Scan finished: \(summary.added) new, \(summary.changed) changed, \(summary.removed) gone, \(summary.unchanged) unchanged."
                     + (summary.inCloud > 0 ? " \(summary.inCloud) are only in iCloud and were not downloaded." : "")
                 self.startBackgroundWork()
@@ -449,6 +499,8 @@ final class AppModel: ObservableObject {
         q.pendingPhotoContent = (try? PhotoContentStore(index: index).pendingCount()) ?? q.pendingPhotoContent
         q.pendingDocumentText = (try? DocumentTextStore(index: index).pendingCount()) ?? q.pendingDocumentText
         q.pendingDates = (try? ImportantDateStore(index: index).pendingCount()) ?? q.pendingDates
+        q.off = config.backgroundOff
+        q.lookUpPlaces = config.lookUpPlaceNames
     }
 
     /// Fingerprints queued files, then lets the AI read queued documents, in small batches at
@@ -467,106 +519,142 @@ final class AppModel: ObservableObject {
         let thumbnailMaker = self.thumbnailMaker
         let shotScanner = ShotScanner(store: ShotStore(index: index), analyzer: VisionShotAnalyzer())
         let placeNamer = PlaceNamer(store: PlaceStore(index: index), naming: ApplePlaceNaming())
-        let lookUpPlaces = config.lookUpPlaceNames
         let excluded = config.searchExcludedFolders
-        var searchIndexer = SearchIndexer(store: SearchStore(index: index), excludedFolders: excluded,
+        var indexer = SearchIndexer(store: SearchStore(index: index), excludedFolders: excluded,
                                           spotlight: SystemSpotlight.shared, spotlightEnabled: config.spotlightEnabled,
                                           thumbnails: ThumbnailCache.shared.store)
-        searchIndexer.spotlightIncludesSensitive = config.spotlightIncludesSensitive
+        indexer.spotlightIncludesSensitive = config.spotlightIncludesSensitive
         let contentScanner = PhotoContentScanner(store: PhotoContentStore(index: index), analyzer: VisionPhotoContentAnalyzer(),
                                                  excludedFolders: excluded)
         let textScanner = DocumentTextScanner(store: DocumentTextStore(index: index), excludedFolders: excluded)
+        let scheduler = config.backgroundScheduler
+        let searchIndexer = indexer
+        let box = WeakModel(self)
         queue.running = true
-        queueTask = Task.detached(priority: .background) { [weak self] in
+        queueTask = Task.detached(priority: .background) {
             let cancelled: @Sendable () -> Bool = { Task.isCancelled }
+            let fingerprinter = Fingerprinter(index: index)
+            let mediaKinds = Set(FileKind.allCases).subtracting([.document])
             var batches = 0
-            while !Task.isCancelled {
-                if ProcessInfo.processInfo.isLowPowerModeEnabled {
-                    await self?.queueStep(phase: nil, waiting: true, reloadPhotos: false)
-                    try? await Task.sleep(nanoseconds: 30_000_000_000)
-                    continue
-                }
-                let fingerprinted = (try? Fingerprinter(index: index).fingerprintQueued(limit: 40, isCancelled: cancelled)) ?? 0
-                if fingerprinted > 0 {
-                    batches += 1
-                    // Reloading the photo list is costly; do it now and then, and at the end.
-                    await self?.queueStep(phase: .fingerprinting, waiting: false, reloadPhotos: batches % 25 == 0)
-                    continue
-                }
-                // Documents and faces take turns, so neither waits days for the other.
-                // Profiles are read each round so edits on the Family screen apply straight away.
-                let organizer = DocumentOrganizer(classifier: classifier, topics: topics,
-                                                  people: (try? index.profiles()) ?? [], peopleVersion: index.peopleVersion)
-                var worked = false
-                // Search entries are cheap (database only): new and moved files are findable by name
-                // straight away, and gain their content as it is read below.
-                if !Task.isCancelled, ((try? searchIndexer.step(limit: 300)) ?? 0) > 0 {
-                    worked = true
-                    await self?.queueStep(phase: .searchIndex, waiting: false, reloadPhotos: false)
-                }
-                // Thumbnails are quick and make the grid feel instant, so they get a bigger batch.
-                if thumbnailMaker.remainingIfKnown() != nil, !Task.isCancelled, thumbnailMaker.step(limit: 24) > 0 {
-                    worked = true
-                    await self?.queueStep(phase: .thumbnails, waiting: false, reloadPhotos: false)
-                }
-                if ((try? index.pendingAnalysisCount()) ?? 0) + ((try? index.pendingPersonMatchCount()) ?? 0) > 0 {
-                    await self?.queueStep(phase: .reading, waiting: false, reloadPhotos: false, force: true)
-                    let read = (try? await organizer.analyzeQueued(index: index, limit: 4, libraryRoot: libraryRoot,
-                                                                   isCancelled: cancelled)) ?? 0
-                    if read > 0 { worked = true; await self?.queueStep(phase: .reading, waiting: false, reloadPhotos: false) }
-                }
-                if let faceScanner, !Task.isCancelled {
-                    let n = (try? await faceScanner.step(limit: 16)) ?? 0
-                    if n > 0 { worked = true; await self?.queueStep(phase: .faces, waiting: false, reloadPhotos: false) }
-                }
-                // Photo quality (similar shots, best photos), then video lengths.
-                // The last step builds the stacks; show them straight away (not throttled).
-                let buildsStacks = shotScanner.store.stacksNeedRebuild && ((try? shotScanner.store.pendingCount()) ?? 1) == 0
-                if !Task.isCancelled, ((try? shotScanner.step(limit: 8)) ?? 0) > 0 {
-                    worked = true
-                    await self?.queueStep(phase: .scoring, waiting: false, reloadPhotos: false, force: buildsStacks)
-                }
-                if !Task.isCancelled, let vids = try? index.videosNeedingDuration(limit: 8), !vids.isEmpty {
+
+            /// One batch of a job. Returns how much it did. Each job belongs to one lane, so with two
+            /// lanes no file is worked on twice; the database serializes access (WAL, one lock).
+            @Sendable func step(_ job: BackgroundJob, _ boosted: Bool, lane: BackgroundJob.Lane?) async -> Int {
+                let more = boosted ? 2 : 1
+                await box.model?.laneStarted(lane ?? job.lane, job: job, twoLanes: lane != nil)
+                switch job {
+                case .fingerprintDocuments, .fingerprintMedia:
+                    let kinds: Set<FileKind> = job == .fingerprintDocuments ? [.document] : mediaKinds
+                    let n = (try? fingerprinter.fingerprintQueued(limit: 40 * more, kinds: kinds, isCancelled: cancelled)) ?? 0
+                    if n > 0 { await box.model?.queueStep(phase: .fingerprinting, waiting: false, reloadPhotos: false) }
+                    return n
+                case .searchIndex:
+                    let n = (try? searchIndexer.step(limit: 300 * more)) ?? 0
+                    if n > 0 { await box.model?.queueStep(phase: .searchIndex, waiting: false, reloadPhotos: false) }
+                    return n
+                case .thumbnails:
+                    guard thumbnailMaker.remainingIfKnown() != nil else { return 0 }
+                    let n = thumbnailMaker.step(limit: 24 * more)
+                    if n > 0 { await box.model?.queueStep(phase: .thumbnails, waiting: false, reloadPhotos: false) }
+                    return n
+                case .aiReading:
+                    guard ((try? index.pendingAnalysisCount()) ?? 0) + ((try? index.pendingPersonMatchCount()) ?? 0) > 0 else { return 0 }
+                    // Profiles are read each round so edits on the Family screen apply straight away.
+                    let organizer = DocumentOrganizer(classifier: classifier, topics: topics,
+                                                      people: (try? index.profiles()) ?? [], peopleVersion: index.peopleVersion)
+                    await box.model?.queueStep(phase: .reading, waiting: false, reloadPhotos: false, force: true)
+                    let n = (try? await organizer.analyzeQueued(index: index, limit: 4 * more, libraryRoot: libraryRoot,
+                                                                isCancelled: cancelled)) ?? 0
+                    if n > 0 { await box.model?.queueStep(phase: .reading, waiting: false, reloadPhotos: false) }
+                    return n
+                case .faces:
+                    guard let faceScanner else { return 0 }
+                    let n = (try? await faceScanner.step(limit: 16 * more)) ?? 0
+                    if n > 0 { await box.model?.queueStep(phase: .faces, waiting: false, reloadPhotos: false) }
+                    return n
+                case .scoring:
+                    // The last step builds the stacks; show them straight away (not throttled).
+                    let buildsStacks = shotScanner.store.stacksNeedRebuild && ((try? shotScanner.store.pendingCount()) ?? 1) == 0
+                    let n = (try? shotScanner.step(limit: 8 * more)) ?? 0
+                    if n > 0 { await box.model?.queueStep(phase: .scoring, waiting: false, reloadPhotos: false, force: buildsStacks) }
+                    return n
+                case .videoDurations:
+                    guard let vids = try? index.videosNeedingDuration(limit: 8 * more), !vids.isEmpty else { return 0 }
                     for v in vids {
                         let seconds = try? await AVURLAsset(url: v.url).load(.duration).seconds
                         try? index.setDuration(seconds.flatMap { $0.isFinite ? $0 : nil }, for: v)
                     }
-                    worked = true
-                }
-                // Full document text (with OCR for scans), then what is in each photo, for search.
-                if !Task.isCancelled, ((try? textScanner.step(limit: 2, isCancelled: cancelled)) ?? 0) > 0 {
-                    worked = true
-                    await self?.queueStep(phase: .documentText, waiting: false, reloadPhotos: false)
-                }
-                // Important dates: quick (text already read), so a big batch.
-                if !Task.isCancelled, ((try? ImportantDateStore(index: index).step(limit: 200)) ?? 0) > 0 {
-                    worked = true
-                    await self?.importantDatesChanged()
-                }
-                if !Task.isCancelled, ((try? contentScanner.step(limit: 4, isCancelled: cancelled)) ?? 0) > 0 {
-                    worked = true
-                    await self?.queueStep(phase: .photoContent, waiting: false, reloadPhotos: false)
-                }
-                // Place names, one area at a time and slowly (the geocoder is rate-limited).
-                if lookUpPlaces, !Task.isCancelled, placeNamer.failures < 5, ((try? PlaceStore(index: index).pendingKeys(limit: 1)) ?? []).isEmpty == false {
+                    return vids.count
+                case .documentText:
+                    let n = (try? textScanner.step(limit: 2 * more, isCancelled: cancelled)) ?? 0
+                    if n > 0 { await box.model?.queueStep(phase: .documentText, waiting: false, reloadPhotos: false) }
+                    return n
+                case .importantDates:
+                    let n = (try? ImportantDateStore(index: index).step(limit: 200 * more)) ?? 0
+                    if n > 0 { await box.model?.importantDatesChanged() }
+                    return n
+                case .photoContent:
+                    let n = (try? contentScanner.step(limit: 4 * more, isCancelled: cancelled)) ?? 0
+                    if n > 0 { await box.model?.queueStep(phase: .photoContent, waiting: false, reloadPhotos: false) }
+                    return n
+                case .places:
+                    // One area at a time and slowly (the geocoder is rate-limited).
+                    guard placeNamer.failures < 5, ((try? PlaceStore(index: index).pendingKeys(limit: 1)) ?? []).isEmpty == false else { return 0 }
                     if ((try? await placeNamer.step()) ?? 0) > 0 {
-                        await self?.queueStep(phase: .places, waiting: false, reloadPhotos: false)
-                    } else if !worked {
+                        await box.model?.queueStep(phase: .places, waiting: false, reloadPhotos: false)
+                    } else {
                         try? await Task.sleep(nanoseconds: 1_600_000_000)
                     }
-                    worked = true
+                    return 1
                 }
-                if worked { continue }
-                break
             }
-            await self?.queueStopped()
+
+            var round = 0
+            while !Task.isCancelled {
+                let power = PowerState.current
+                if power.lowPowerMode {
+                    await box.model?.queueStep(phase: nil, waiting: true, reloadPhotos: false)
+                    try? await Task.sleep(nanoseconds: 30_000_000_000)
+                    continue
+                }
+                round += 1
+                let n = round
+                let worked: Bool
+                if scheduler.lanes(power: power) == 2 {
+                    // Faster: a document lane and a photo lane at the same time.
+                    async let docs = scheduler.round(n, lane: .documents, isCancelled: { Task.isCancelled }) { job, boosted in
+                        await step(job, boosted, lane: .documents)
+                    }
+                    async let media = scheduler.round(n, lane: .photos, isCancelled: { Task.isCancelled }) { job, boosted in
+                        await step(job, boosted, lane: .photos)
+                    }
+                    let (d, m) = await (docs, media)
+                    worked = d || m
+                } else {
+                    worked = await scheduler.round(n, isCancelled: { Task.isCancelled }) { job, boosted in
+                        await step(job, boosted, lane: nil)
+                    }
+                }
+                batches += 1
+                if batches % 25 == 0 { await box.model?.queueStep(phase: nil, waiting: false, reloadPhotos: true) }
+                if !worked { break }
+            }
+            await box.model?.queueStopped()
         }
+    }
+
+    /// Which job each lane is on, for the status label and Today.
+    private func laneStarted(_ lane: BackgroundJob.Lane, job: BackgroundJob, twoLanes: Bool) {
+        var q = queue
+        if twoLanes { q.lanes[lane] = job } else { q.lanes = [lane: job] }
+        q.twoLanes = twoLanes
+        if q != queue { queue = q }
     }
 
     private var lastQueueUpdate = Date.distantPast
 
     /// Updates progress at most about once a second, so the window is not redrawn for every batch.
-    private func queueStep(phase: QueueProgress.Phase?, waiting: Bool, reloadPhotos: Bool, force: Bool = false) {
+    fileprivate func queueStep(phase: QueueProgress.Phase?, waiting: Bool, reloadPhotos: Bool, force: Bool = false) {
         let phaseChanged = (phase != nil && phase != queue.phase) || waiting != queue.waitingForLowPower
         guard force || phaseChanged || reloadPhotos || Date().timeIntervalSince(lastQueueUpdate) >= 1 else { return }
         lastQueueUpdate = Date()
@@ -598,6 +686,7 @@ final class AppModel: ObservableObject {
         queue.running = false
         queue.phase = nil
         queue.waitingForLowPower = false
+        queue.lanes = [:]
         reloadFromIndex()
         reloadImportantDates()
     }
@@ -973,6 +1062,7 @@ final class AppModel: ObservableObject {
         let verify = min(1, max(0.001, config.backupVerifyFraction))
         let allFiles = config.backupAllFiles
         let policy = config.pruneVersions ? config.versionPolicy : nil
+        let codeProjects = config.backupCodeProjects
         let excluded = roots.reduce(into: Set<String>()) { $0.formUnion(config.excludedPaths(whenScanning: $1)) }
             .union([LibraryConfig.supportDirectory.path])
         Task.detached(priority: .utility) {
@@ -981,7 +1071,7 @@ final class AppModel: ObservableObject {
             for (n, dest) in dests.enumerated() {
                 let where_ = dests.count > 1 ? " (\(n + 1) of \(dests.count))" : ""
                 let report = try? BackupEngine(index: index).run(roots: roots, destRoot: dest, verifyFraction: verify, allFiles: allFiles,
-                                                                 excludedPaths: excluded, versionPolicy: policy) { done, count, _ in
+                                                                 codeProjects: codeProjects, excludedPaths: excluded, versionPolicy: policy) { done, count, _ in
                     Task { @MainActor in
                         self.activity = "Backing up\(where_): \(done) of \(count)"
                         self.activityProgress = Double(done) / Double(max(count, 1))

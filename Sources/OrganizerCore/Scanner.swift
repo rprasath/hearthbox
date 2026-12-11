@@ -50,6 +50,8 @@ public struct Scanner: Sendable {
     public var minPhotoBytes: Int64
     /// The home folder; its own Library/Applications folders are always skipped.
     public var homePath: String
+    /// Folders you chose yourself: never treated as a code project, app library or VM.
+    public var explicitPaths: Set<String> = []
 
     public init(index: FileIndex, kinds: Set<FileKind> = [.photo, .video, .document], excludedPaths: Set<String> = [],
                 minPhotoBytes: Int64 = 0,
@@ -88,6 +90,7 @@ public struct Scanner: Sendable {
         guard walk(root, rootPath: rootPath, scanStart: scanStart, result: &result, progress: progress,
                    isCancelled: isCancelled) else { return result }
         result.removed = try index.removeUnseen(root: rootPath, before: scanStart)
+        try ScanUnits.removeUnseen(root: rootPath, before: scanStart, index: index)
         return result
     }
 
@@ -112,6 +115,13 @@ public struct Scanner: Sendable {
             if values.isDirectory == true, !DocumentPackages.isDocument(url) {
                 if path != rootPath, shouldSkipFolder(path: path, name: url.lastPathComponent, isPackage: values.isPackage == true,
                                                       isHidden: values.isHidden == true, root: rootPath) { continue }
+                if path != rootPath, !explicitPaths.contains(path), let unit = ScanUnits.detect(path) {
+                    // Became a code project (or is an app library / VM): keep it whole, forget what was inside.
+                    result.removed += try index.removeTree(path)
+                    let sz = ScanUnits.size(of: path)
+                    try ScanUnits.save(ScanUnit(path: path, root: rootPath, kind: unit.0, label: unit.1, size: sz.bytes, sizeCapped: sz.capped), index: index)
+                    continue
+                }
                 guard walk(url, rootPath: rootPath, scanStart: scanStart, result: &result, progress: nil, isCancelled: nil) else { continue }
                 result.removed += try index.removeUnseen(root: rootPath, under: path, before: scanStart)
                 continue
@@ -140,6 +150,7 @@ public struct Scanner: Sendable {
             if DocumentPackages.extensions.contains((name as NSString).pathExtension.lowercased()) { return false }
             let isPackage = FolderWatchPlanner.packageExtensions.contains((name as NSString).pathExtension.lowercased())
             if shouldSkipFolder(path: folder, name: name, isPackage: isPackage, isHidden: false, root: rootPath) { return true }
+            if !explicitPaths.contains(folder), ScanUnits.detect(folder) != nil { return true }
         }
         return false
     }
@@ -167,8 +178,16 @@ public struct Scanner: Sendable {
                 packageStats = DocumentPackages.stats(url)
                 values.contentModificationDate = packageStats?.modified ?? values.contentModificationDate
             } else if values.isDirectory == true {
-                if shouldSkipFolder(path: url.standardizedFileURL.path, name: url.lastPathComponent,
-                                    isPackage: values.isPackage == true, isHidden: values.isHidden == true, root: rootPath) {
+                let path = url.standardizedFileURL.path
+                let hiddenOrExcluded = values.isHidden == true || url.lastPathComponent.hasPrefix(".") || excludedPaths.contains(path)
+                if !hiddenOrExcluded, !explicitPaths.contains(path), let unit = ScanUnits.detect(path) {
+                    // A code project, app library or VM: listed as one item, nothing inside is indexed.
+                    walker.skipDescendants()
+                    let s = ScanUnits.size(of: path)
+                    try? ScanUnits.save(ScanUnit(path: path, root: rootPath, kind: unit.0, label: unit.1, size: s.bytes, sizeCapped: s.capped),
+                                        index: index, at: scanStart)
+                } else if shouldSkipFolder(path: path, name: url.lastPathComponent,
+                                           isPackage: values.isPackage == true, isHidden: values.isHidden == true, root: rootPath) {
                     walker.skipDescendants()
                 }
                 continue
@@ -254,8 +273,8 @@ public struct Fingerprinter: Sendable {
 
     /// Fingerprints up to `limit` queued files. Returns how many left the queue; 0 means it is empty.
     @discardableResult
-    public func fingerprintQueued(limit: Int, isCancelled: (@Sendable () -> Bool)? = nil) throws -> Int {
-        let batch = try index.filesNeedingFingerprint(limit: limit)
+    public func fingerprintQueued(limit: Int, kinds: Set<FileKind>? = nil, isCancelled: (@Sendable () -> Bool)? = nil) throws -> Int {
+        let batch = try index.filesNeedingFingerprint(limit: limit, kinds: kinds)
         var results: [(path: String, sha: String, phash: UInt64?)] = []
         var missing: [String] = []
         for f in batch {
