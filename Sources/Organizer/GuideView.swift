@@ -300,8 +300,18 @@ private struct GuideComingNext: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
+        let rows = model.chosenFolderProgress
+        let photos = rows.reduce(0) { $0 + $1.photos }, docs = rows.reduce(0) { $0 + $1.documents }
         StepHeader(title: "Make the library searchable",
-                   detail: "Thumbnails, faces, document text and AI sorting are made now, once for each file. They waited until the library was organized so they aren't made for every old copy.")
+                   detail: "Thumbnails, faces, photo content, document text and AI sorting are made now, once for each file: on the library's copy, or on one copy of a file not in the library yet. They waited until the library was organized so they aren't made for every old copy. Results already made are kept.")
+        VStack(alignment: .leading, spacing: 6) {
+            Label("\(photos.formatted()) photos and \(docs.formatted()) documents in your folders", systemImage: "photo.on.rectangle")
+            Label(model.processOnceSkipped == 0 ? "No extra copies to skip" : "\(model.processOnceSkipped.formatted()) extra copies are skipped: their library copy is used",
+                  systemImage: "square.on.square.dashed")
+            Label("It runs in the background at the pace you set; you can use Hearthbox meanwhile.", systemImage: "clock")
+        }
+        .font(.callout)
+        .onAppear { model.refreshProcessOnce() }
         StepButtons(back: .backUp, nextTitle: "Make Searchable Now") { model.goToGuideStep(.searchable) }
     }
 }

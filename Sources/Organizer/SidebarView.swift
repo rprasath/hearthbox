@@ -79,70 +79,64 @@ private struct SidebarList: View, Equatable {
     }
 
     var body: some View {
-        List(selection: Binding<Screen?>(get: { screen }, set: { if let s = $0 { model.screen = s } })) {
-            row("Home", "house", .today)
-                .help("What needs doing: documents to sort, duplicates, backup…")
-            row("Search", "magnifyingglass", .search)
-                .help("Search photos and documents (⌘F)")
-            Section(isExpanded: expanded(.photos)) {
-                row("Library", "photo.on.rectangle", .library)
-                if showPeople { row("People", "person.crop.square", .people) }
-                row("Memories", "sparkles.rectangle.stack", .memories)
-                row("Places", "map", .places)
-                row("Similar shots", "square.stack.3d.down.right", .similar, badge: badges.similar)
-                row("Duplicates", "square.on.square", .photoDuplicates, badge: badges.photoDuplicates)
-            } header: { Text(SidebarSection.photos.title) }
-            Section(isExpanded: expanded(.documents)) {
-                row("All documents", "doc.text", .allDocuments)
-                row("Ask", "questionmark.bubble", .ask)
-                    .help("Ask a question; the answer comes from your own documents, on this Mac")
-                row("To sort", "tray.and.arrow.down", .toSort, badge: badges.toSort)
-                row("By person", "person.2", .byPerson)
-                row("Duplicates", "doc.on.doc", .documentDuplicates, badge: badges.documentDuplicates)
-            } header: { Text(SidebarSection.documents.title) }
-            Section(isExpanded: expanded(.macCleanup)) {
-                row("Free up space", "externaldrive.badge.minus", .freeUp)
-                row("Downloads & Desktop", "tray.full", .cleanup)
-                row("Disk space", "chart.pie", .space)
-            } header: { Text(SidebarSection.macCleanup.title) }
-            Section(isExpanded: expanded(.safety)) {
-                row("Protection", "checkmark.shield", .protection)
-                    .help("Does every file have a second copy on another drive? Backup is here too.")
-                row("One library", "square.stack.3d.up", .oneLibrary)
-                    .help("Gather one copy of everything into one library, then clear the old copies safely")
-                row("iCloud space", "icloud.and.arrow.down", .iCloudSpace)
-                    .help("Free iCloud space: archive old videos, bursts and screenshots to your library first")
-                row("Automations", "wand.and.stars", .automations, badge: badges.automations)
-                    .help("Rules that file new downloads and documents for you")
-                row("Review", "tray.2", .review)
-                    .help("Files parked by Hearthbox instead of being deleted: restore them or move them to the Trash")
-                row("History", "clock.arrow.circlepath", .history)
-                    .help("Every change Hearthbox made, each with Undo")
-                DisclosureGroup(isExpanded: expanded(.folders)) {
-                    ForEach(folders) { f in
-                        Label(f.name, systemImage: f.isExternal ? "externaldrive" : "folder")
-                            .foregroundStyle(FileManager.default.fileExists(atPath: f.path) ? .primary : .secondary)
-                            .help("\(f.role.label): \(f.path)")
-                            .contextMenu {
-                                Button("Show in Finder") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: f.path) }
-                                Button("Remove from app", role: .destructive) { model.removeFolder(f) }
-                            }
-                    }
-                    Menu {
-                        Button("Scan my whole Mac…") { model.addWholeMac() }
-                        Divider()
-                        Button("Photos folder…") { model.pickFolder(role: .photos) }
-                        Button("Documents folder…") { model.pickFolder(role: .documents) }
-                    } label: {
-                        Label("Add folder", systemImage: "plus")
-                    }
-                    .menuStyle(.borderlessButton)
-                } label: {
-                    Label("Your folders", systemImage: "folder.badge.gearshape")
-                }
-            } header: { Text(SidebarSection.safety.title) }
+        // Four places (1.5.0); each place's screens are chips at the top of the window.
+        List(selection: Binding<Place?>(get: { screen.place },
+                                        set: { if let p = $0, p != screen.place { model.screen = p.chips(showPeople: showPeople)[0] } })) {
+            ForEach(Place.allCases, id: \.self) { p in
+                Label(p.title, systemImage: p.icon)
+                    .badge(badge(p) > 0 ? Text("\(badge(p))") : nil)
+                    .tag(p)
+            }
         }
         .listStyle(.sidebar)
+    }
+
+    private func badge(_ p: Place) -> Int {
+        switch p {
+        case .home: 0
+        case .photos: badges.photoDuplicates + badges.similar
+        case .documents: badges.toSort + badges.documentDuplicates
+        case .cleanUp: badges.automations
+        }
+    }
+}
+
+/// The chips of the current place, at the top of the window.
+struct PlaceChips: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        let place = model.screen.place
+        let badges = SidebarBadges(model)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(place.chips(showPeople: model.faceEngine != nil), id: \.self) { item in
+                    let n = count(item, badges)
+                    Button { model.screen = item } label: {
+                        HStack(spacing: 4) {
+                            Text(item.chipTitle)
+                            if n > 0 { Text("\(n)").font(.caption2.monospacedDigit()).foregroundStyle(.secondary) }
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(Capsule().fill(model.screen == item ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.08)))
+                        .foregroundStyle(model.screen == item ? Color.accentColor : Color.primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8)
+        }
+    }
+
+    private func count(_ item: Screen, _ b: SidebarBadges) -> Int {
+        switch item {
+        case .photoDuplicates: b.photoDuplicates
+        case .documentDuplicates: b.documentDuplicates
+        case .similar: b.similar
+        case .toSort: b.toSort
+        case .automations: b.automations
+        default: 0
+        }
     }
 }
 

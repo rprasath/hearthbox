@@ -246,7 +246,7 @@ public struct DocumentTextStore: Sendable {
     public func pending(limit: Int) throws -> [IndexedFile] {
         try db.query("""
             SELECT f.* FROM files f LEFT JOIN doc_text t ON t.path = f.path
-            WHERE f.kind='document' AND f.cloud=0 AND (t.path IS NULL OR t.modified != f.modified)
+            WHERE f.kind='document' AND f.cloud=0 AND \(ProcessOnce.notExtra) AND (t.path IS NULL OR t.modified != f.modified)
             ORDER BY f.modified DESC LIMIT ?
             """, [limit]).map(FileIndex.decode)
     }
@@ -254,7 +254,7 @@ public struct DocumentTextStore: Sendable {
     public func pendingCount() throws -> Int {
         Int(try db.query("""
             SELECT COUNT(*) AS n FROM files f LEFT JOIN doc_text t ON t.path = f.path
-            WHERE f.kind='document' AND f.cloud=0 AND (t.path IS NULL OR t.modified != f.modified)
+            WHERE f.kind='document' AND f.cloud=0 AND \(ProcessOnce.notExtra) AND (t.path IS NULL OR t.modified != f.modified)
             """).first?.int("n") ?? 0)
     }
 

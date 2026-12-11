@@ -247,7 +247,9 @@ public final class ThumbnailPregenerator: @unchecked Sendable {
         let photos = (try? index.files(kind: .photo)) ?? []
         total = photos.count
         // Newest last, so `suffix` takes the newest first: they are at the top of the grid.
-        let missing = photos.filter { !$0.inCloud && !store.has($0, size: .grid) }
+        // Other copies of a photo processed once (step 7) get their thumbnail when shown.
+        let skip = (try? ProcessOnce.skipped(index)) ?? []
+        let missing = photos.filter { !$0.inCloud && !skip.contains($0.path) && !store.has($0, size: .grid) }
         pending = store.totalBytes() >= store.limitBytes ? [] : missing
     }
 }

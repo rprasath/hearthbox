@@ -289,8 +289,18 @@ puts it off, and a banner brings it back):
    file can be cleared (to Review) once the library and both backups have it: three copies.
    Settings from before 1.4 (the backup drive, the second backup place, pool drives) become
    Backup 1 and 2, and the pool stops.
-7. **Make searchable**. Until step 7, only listing and fingerprints run in the background:
-   thumbnails, faces, text and AI sorting wait, so they are made once per file.
+7. **Make searchable**: thumbnails, faces, photo content, quality, document text and AI sorting,
+   once for each file: on the library's copy, or on one copy of a file not in the library yet;
+   other copies are skipped. Until step 7, only listing and fingerprints run in the background.
+
+After setup, the folders are watched and new files go through the same stages on their own;
+Home shows one line about the week (new files, organized, extra copies to Review, backed up).
+
+The sidebar has four places: **Home** (overview, Backup, One library, Protection, iCloud space,
+Review, History), **Photos** (All, People, Places, Memories, Similar, Duplicates), **Documents**
+(All, To sort, By person, Duplicates, Ask) and **Clean up** (Free up space, Downloads and Desktop,
+Disk space, Keep it tidy). Each place's screens are chips along the top. Folders are added from
+Home. Settings has three tabs: General, Backup, and Privacy and AI.
 
 **Home** shows the totals, what is running now, and one row per folder with how far each stage
 has got: found, fingerprinted, extra copies, in the library and backed up, with the library and
@@ -485,7 +495,7 @@ Requires macOS 14+ and Xcode 16+ (Xcode 26 for Apple Intelligence). Build with X
 ```sh
 swift test             # core engine tests
 swift run Hearthbox    # run the app
-scripts/make-app.sh    # dist/Hearthbox.app + Hearthbox-<version>.zip + .dmg (VERSION=1.4.0 to override)
+scripts/make-app.sh    # dist/Hearthbox.app + Hearthbox-<version>.zip + .dmg (VERSION=1.5.0 to override)
 ```
 
 Releases: pushing a tag `v*` runs `.github/workflows/release.yml`, which tests, builds and attaches the zip and DMG

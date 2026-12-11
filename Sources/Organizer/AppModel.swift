@@ -284,6 +284,8 @@ final class AppModel: ObservableObject {
     @Published var backupCopyCounts: [String: Int] = [:]
     @Published var backupCancel: CancelFlag?
     @Published var organizeSummary: OrganizeSummary?
+    @Published var processOnceSkipped = 0
+    @Published var weekly: WeeklySummary?
     /// Files on pool drives already counted as backup copies (One library shows it).
     @Published var adoptedCopyCount = 0
     /// Set while a scan runs: Stop sets it.
@@ -341,6 +343,7 @@ final class AppModel: ObservableObject {
         resolveBookmarks()
         restoreLastUndo()
         migrateBackupsOnce()
+        refreshProcessOnce()
         reloadFromIndex()
         reloadScanUnits()
         leaveOutCodeProjectsOnce()
@@ -569,6 +572,7 @@ final class AppModel: ObservableObject {
                 self.activity = nil
                 self.scanCancel = nil
                 self.refreshFolderProgress()
+                self.refreshProcessOnce()
                 defer {
                     // A folder added while this scan ran is scanned now.
                     if self.rescanAfterThis {

@@ -122,6 +122,11 @@ struct MainView: View {
             SidebarView()
                 .navigationSplitViewColumnWidth(min: 200, ideal: 220)
         } detail: {
+            VStack(spacing: 0) {
+            if model.screen != .search {
+                PlaceChips()
+                Divider()
+            }
             switch model.screen {
             case .library: LibraryView()
             case .allDocuments: AllDocumentsView()
@@ -147,6 +152,8 @@ struct MainView: View {
             case .review: ReviewView()
             case .automations: AutomationsView()
             }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .sheet(item: $model.pendingPlan) { plan in PlanPreviewSheet(plan: plan).environmentObject(model) }
         .toolbar {

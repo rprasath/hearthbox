@@ -110,7 +110,7 @@ public struct PhotoContentStore: Sendable {
     public func pending(limit: Int) throws -> [IndexedFile] {
         try db.query("""
             SELECT f.* FROM files f LEFT JOIN photo_content c ON c.path = f.path
-            WHERE f.kind='photo' AND f.cloud=0 AND (c.path IS NULL OR c.modified != f.modified)
+            WHERE f.kind='photo' AND f.cloud=0 AND \(ProcessOnce.notExtra) AND (c.path IS NULL OR c.modified != f.modified)
             ORDER BY COALESCE(f.captured, f.modified) DESC LIMIT ?
             """, [limit]).map(FileIndex.decode)
     }
@@ -118,7 +118,7 @@ public struct PhotoContentStore: Sendable {
     public func pendingCount() throws -> Int {
         Int(try db.query("""
             SELECT COUNT(*) AS n FROM files f LEFT JOIN photo_content c ON c.path = f.path
-            WHERE f.kind='photo' AND f.cloud=0 AND (c.path IS NULL OR c.modified != f.modified)
+            WHERE f.kind='photo' AND f.cloud=0 AND \(ProcessOnce.notExtra) AND (c.path IS NULL OR c.modified != f.modified)
             """).first?.int("n") ?? 0)
     }
 

@@ -47,7 +47,7 @@ public struct ShotStore: Sendable {
     public func photosNeedingScores(limit: Int) throws -> [IndexedFile] {
         try index.db.query("""
             SELECT f.* FROM files f LEFT JOIN shot_scores s ON s.path = f.path
-            WHERE f.kind='photo' AND f.cloud=0 AND f.fingerprinted IS NOT NULL AND (s.path IS NULL OR s.modified != f.modified)
+            WHERE f.kind='photo' AND f.cloud=0 AND \(ProcessOnce.notExtra) AND f.fingerprinted IS NOT NULL AND (s.path IS NULL OR s.modified != f.modified)
             ORDER BY COALESCE(f.captured, f.modified) DESC LIMIT ?
             """, [limit]).map(FileIndex.decode)
     }
@@ -55,7 +55,7 @@ public struct ShotStore: Sendable {
     public func pendingCount() throws -> Int {
         Int(try index.db.query("""
             SELECT COUNT(*) AS n FROM files f LEFT JOIN shot_scores s ON s.path = f.path
-            WHERE f.kind='photo' AND f.cloud=0 AND f.fingerprinted IS NOT NULL AND (s.path IS NULL OR s.modified != f.modified)
+            WHERE f.kind='photo' AND f.cloud=0 AND \(ProcessOnce.notExtra) AND f.fingerprinted IS NOT NULL AND (s.path IS NULL OR s.modified != f.modified)
             """).first?.int("n") ?? 0)
     }
 

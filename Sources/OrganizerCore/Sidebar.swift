@@ -117,3 +117,75 @@ public enum PersonDocuments {
         return Array(out.prefix(limit))
     }
 }
+
+/// The four places of the sidebar (plan v2, 1.5.0). Each holds screens, shown as chips at the top.
+public enum Place: String, CaseIterable, Hashable, Sendable {
+    case home, photos, documents, cleanUp
+
+    public var title: String {
+        switch self {
+        case .home: "Home"
+        case .photos: "Photos"
+        case .documents: "Documents"
+        case .cleanUp: "Clean up"
+        }
+    }
+
+    public var icon: String {
+        switch self {
+        case .home: "house"
+        case .photos: "photo.on.rectangle"
+        case .documents: "doc.text"
+        case .cleanUp: "sparkles"
+        }
+    }
+
+    /// The screens of this place, in chip order; the first opens when the place is chosen.
+    public func chips(showPeople: Bool = true) -> [SidebarItem] {
+        switch self {
+        case .home: [.today, .backup, .oneLibrary, .protection, .iCloudSpace, .review, .history]
+        case .photos: [.library] + (showPeople ? [.people] : []) + [.places, .memories, .similar, .photoDuplicates]
+        case .documents: [.allDocuments, .toSort, .byPerson, .documentDuplicates, .ask]
+        case .cleanUp: [.freeUp, .cleanup, .space, .automations]
+        }
+    }
+}
+
+extension SidebarItem {
+    public var place: Place {
+        switch self {
+        case .today, .search, .protection, .oneLibrary, .iCloudSpace, .backup, .review, .history: .home
+        case .library, .people, .memories, .places, .similar, .photoDuplicates: .photos
+        case .allDocuments, .ask, .toSort, .byPerson, .documentDuplicates: .documents
+        case .freeUp, .cleanup, .space, .automations: .cleanUp
+        }
+    }
+
+    /// The chip's name.
+    public var chipTitle: String {
+        switch self {
+        case .today: "Overview"
+        case .search: "Search"
+        case .library: "All"
+        case .people: "People"
+        case .memories: "Memories"
+        case .places: "Places"
+        case .similar: "Similar"
+        case .photoDuplicates, .documentDuplicates: "Duplicates"
+        case .allDocuments: "All"
+        case .ask: "Ask"
+        case .toSort: "To sort"
+        case .byPerson: "By person"
+        case .freeUp: "Free up space"
+        case .cleanup: "Downloads and Desktop"
+        case .space: "Disk space"
+        case .protection: "Protection"
+        case .oneLibrary: "One library"
+        case .iCloudSpace: "iCloud space"
+        case .backup: "Backup"
+        case .automations: "Keep it tidy"
+        case .review: "Review"
+        case .history: "History"
+        }
+    }
+}

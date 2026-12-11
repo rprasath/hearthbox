@@ -55,7 +55,7 @@ public struct FaceStore: Sendable {
     public func photosNeedingFaces(limit: Int) throws -> [IndexedFile] {
         try db.query("""
             SELECT f.* FROM files f LEFT JOIN face_scans s ON s.path = f.path
-            WHERE f.kind = 'photo' AND f.cloud = 0 AND f.fingerprinted IS NOT NULL AND f.sha256 != ''
+            WHERE f.kind = 'photo' AND f.cloud = 0 AND \(ProcessOnce.notExtra) AND f.fingerprinted IS NOT NULL AND f.sha256 != ''
               AND (s.path IS NULL OR s.modified != f.modified)
             ORDER BY f.path LIMIT ?
             """, [limit]).map(FileIndex.decode)
@@ -64,7 +64,7 @@ public struct FaceStore: Sendable {
     public func pendingCount() throws -> Int {
         Int(try db.query("""
             SELECT COUNT(*) AS n FROM files f LEFT JOIN face_scans s ON s.path = f.path
-            WHERE f.kind = 'photo' AND f.cloud = 0 AND f.fingerprinted IS NOT NULL AND f.sha256 != ''
+            WHERE f.kind = 'photo' AND f.cloud = 0 AND \(ProcessOnce.notExtra) AND f.fingerprinted IS NOT NULL AND f.sha256 != ''
               AND (s.path IS NULL OR s.modified != f.modified)
             """).first?.int("n") ?? 0)
     }

@@ -1,3 +1,4 @@
+import AppKit
 import OrganizerCore
 import SwiftUI
 
@@ -16,6 +17,18 @@ struct HomeSection: View {
                         photos: rows.reduce(0) { $0 + $1.photos }, videos: rows.reduce(0) { $0 + $1.videos },
                         documents: rows.reduce(0) { $0 + $1.documents }, folders: rows.count)
             nowBar
+            HStack {
+                if model.config.guideFinished, let w = model.weekly { Label(w.line, systemImage: "calendar").font(.callout).foregroundStyle(.secondary) }
+                Spacer()
+                Menu {
+                    Button("Scan my whole Mac…") { model.addWholeMac() }
+                    Divider()
+                    Button("Photos folder…") { model.pickFolder(role: .photos) }
+                    Button("Documents folder…") { model.pickFolder(role: .documents) }
+                } label: { Label("Add Folder", systemImage: "plus") }
+                .menuStyle(.borderlessButton).fixedSize()
+                .help("A folder or drive to look through; it is scanned straight away")
+            }
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
                 GridRow {
                     Text("Folder"); Text("Found"); Text("Fingerprint"); Text("Duplicates"); Text("In library"); Text("Backed up")
@@ -77,6 +90,12 @@ struct HomeSection: View {
                 .lineLimit(1).truncationMode(.middle)
                 .foregroundStyle(here ? .primary : .secondary)
                 .help(here ? r.root : "\(r.root) (not plugged in)")
+                .contextMenu {
+                    Button("Show in Finder") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: r.root) }
+                    if !isLibrary, let f = model.config.folders.first(where: { $0.path == r.root }) {
+                        Button("Remove from Hearthbox", role: .destructive) { model.removeFolder(f) }
+                    }
+                }
             Text("\(r.files.formatted()) · \(ByteCountFormatter.string(fromByteCount: r.bytes, countStyle: .file))").monospacedDigit()
             stage(done: fp, of: r.files)
             if isLibrary { Text("–").foregroundStyle(.secondary) }

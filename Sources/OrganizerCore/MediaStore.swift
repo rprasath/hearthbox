@@ -82,7 +82,7 @@ extension FileIndex {
     public func videosNeedingDuration(limit: Int) throws -> [IndexedFile] {
         try db.query("""
             SELECT f.* FROM files f LEFT JOIN media_info m ON m.path = f.path
-            WHERE f.kind='video' AND f.cloud=0 AND (m.path IS NULL OR m.modified != f.modified) LIMIT ?
+            WHERE f.kind='video' AND f.cloud=0 AND \(ProcessOnce.notExtra) AND (m.path IS NULL OR m.modified != f.modified) LIMIT ?
             """, [limit]).map(Self.decode)
     }
 

@@ -5,6 +5,15 @@ import SwiftUI
 /// The tabs of Hearthbox > Settings… (⌘,). Other screens link here instead of repeating controls.
 enum SettingsTab: String, CaseIterable {
     case general, background, automations, aiSearch, backup, privacy, review
+
+    /// The tab that holds this one's settings since 1.5.
+    var merged: SettingsTab {
+        switch self {
+        case .general, .background, .automations, .review: return .general
+        case .backup: return .backup
+        case .aiSearch, .privacy: return .privacy
+        }
+    }
 }
 
 struct SettingsView: View {
@@ -12,14 +21,18 @@ struct SettingsView: View {
     @AppStorage("settingsTab") private var tab = SettingsTab.general.rawValue
 
     var body: some View {
-        TabView(selection: $tab) {
-            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsTab.general.rawValue)
-            BackgroundWorkSettings().tabItem { Label("Background Work", systemImage: "gearshape.2") }.tag(SettingsTab.background.rawValue)
-            AutomationsSettings().tabItem { Label("Automations", systemImage: "wand.and.stars") }.tag(SettingsTab.automations.rawValue)
-            AISearchSettings().tabItem { Label("AI & Search", systemImage: "sparkle.magnifyingglass") }.tag(SettingsTab.aiSearch.rawValue)
-            BackupSettings().tabItem { Label("Backup", systemImage: "externaldrive.badge.checkmark") }.tag(SettingsTab.backup.rawValue)
-            PrivacySettings().tabItem { Label("Privacy", systemImage: "hand.raised") }.tag(SettingsTab.privacy.rawValue)
-            ReviewSettings().tabItem { Label("Review", systemImage: "tray.2") }.tag(SettingsTab.review.rawValue)
+        // Three tabs (plan v2). Links to the older tabs open the one that holds them now.
+        TabView(selection: Binding(get: { SettingsTab(rawValue: tab)?.merged.rawValue ?? SettingsTab.general.rawValue },
+                                   set: { tab = $0 })) {
+            Form { GeneralSettings(); ReviewSettings(); AutomationsSettings() }
+                .formStyle(.grouped).frame(minHeight: 520)
+                .tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsTab.general.rawValue)
+            Form { BackupSettings() }
+                .formStyle(.grouped).frame(minHeight: 520)
+                .tabItem { Label("Backup", systemImage: "externaldrive.badge.checkmark") }.tag(SettingsTab.backup.rawValue)
+            Form { AISearchSettings(); PrivacySettings() }
+                .formStyle(.grouped).frame(minHeight: 520)
+                .tabItem { Label("Privacy and AI", systemImage: "hand.raised") }.tag(SettingsTab.privacy.rawValue)
         }
         .environmentObject(model)
         .frame(width: 600)
@@ -140,7 +153,7 @@ private struct GeneralSettings: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        Form {
+        Group {
             Section("Folders") { FolderListEditor() }
             Section("Apple Photos") { ApplePhotosToggle() }
             Section("Organizing") {
@@ -185,8 +198,6 @@ private struct GeneralSettings: View {
                 }
             }
         }
-        .formStyle(.grouped)
-        .frame(minHeight: 520)
     }
 }
 
@@ -194,12 +205,10 @@ private struct AutomationsSettings: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        Form {
+        Group {
             Section("Inbox folders") { InboxFoldersEditor() }
             Section("Rules") { InboxRulesEditor() }
         }
-        .formStyle(.grouped)
-        .frame(minHeight: 520)
     }
 }
 
@@ -207,7 +216,7 @@ private struct AISearchSettings: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        Form {
+        Group {
             Section("On-device AI") {
                 LabeledContent("Reads documents with", value: model.aiEngineName)
                 LabeledContent("Reads search questions with", value: model.questionEngineName)
@@ -244,8 +253,6 @@ private struct AISearchSettings: View {
                 }
             }
         }
-        .formStyle(.grouped)
-        .frame(minHeight: 460)
     }
 }
 
@@ -253,7 +260,13 @@ private struct BackupSettings: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        Form {
+        Group {
+            if model.config.backupsMigrated {
+                Section("Backup 1 and Backup 2") {
+                    BackupTargetsPanel()
+                    Toggle("Back up automatically when a backup drive is plugged in", isOn: $model.config.autoBackupWhenDriveConnected)
+                }
+            } else {
             Section("Backup drive") {
                 LabeledContent("Copy to") {
                     HStack {
@@ -286,6 +299,7 @@ private struct BackupSettings: View {
                 Text("Another drive, or a folder that iCloud Drive or Google Drive keeps in sync. Each place has its own status; files already there are not deleted when you remove it.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            }
             Section("Versions") {
                 Toggle("Thin out earlier versions (when off, every version is kept)", isOn: $model.config.pruneVersions)
                 Stepper("One a day for \(model.config.versionPolicy.days) days", value: $model.config.versionPolicy.days, in: 1...60)
@@ -307,8 +321,6 @@ private struct BackupSettings: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
-        .frame(minHeight: 300)
     }
 }
 
@@ -316,7 +328,7 @@ private struct PrivacySettings: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        Form {
+        Group {
             Section("Place names") {
                 Toggle("Look up place names for photo locations", isOn: Binding(get: { model.config.lookUpPlaceNames }, set: { model.setLookUpPlaceNames($0) }))
                 Text("Place names come from Apple Maps: Hearthbox sends rounded locations (about 10 km), never photos. Each place is looked up once.")
@@ -333,8 +345,6 @@ private struct PrivacySettings: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
-        .frame(minHeight: 300)
     }
 }
 
@@ -342,7 +352,7 @@ private struct ReviewSettings: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        Form {
+        Group {
             Section("Review") {
                 Toggle("Move items parked for over 30 days to the Trash", isOn: $model.config.autoTrashReview)
                 Text("Checked each time Hearthbox opens. Off unless you turn it on. Finder's Put Back still works from the Trash.")
@@ -352,7 +362,5 @@ private struct ReviewSettings: View {
                 }
             }
         }
-        .formStyle(.grouped)
-        .frame(minHeight: 220)
     }
 }

@@ -109,3 +109,118 @@ final class BackupSetsTests: XCTestCase {
                       "with one backup, old copies are not cleared yet")
     }
 }
+
+/// Set HEARTHBOX_DISK_TESTS=1: an old drive, a library drive and two 2 GB backup drives, each its
+/// own disk image. Organize copies the old drive into the library, Backup 1 and Backup 2 copy the
+/// library, every copy is checked, and the old drive is offered for clearing only at 3 copies.
+final class BackupSetsDiskTests: XCTestCase {
+    func testDiskImagesBackup1And2EndToEnd() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["HEARTHBOX_DISK_TESTS"] == "1")
+        let t = TempDir()
+        @discardableResult func run(_ args: [String]) -> String {
+            let p = Process(); p.executableURL = URL(fileURLWithPath: args[0]); p.arguments = Array(args.dropFirst())
+            let pipe = Pipe(); p.standardOutput = pipe; p.standardError = pipe
+            try? p.run(); p.waitUntilExit()
+            return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        }
+        var devs: [String] = []
+        for n in ["HBE2EOld", "HBE2ELib", "HBE2EBack1", "HBE2EBack2"] {
+            run(["/usr/bin/hdiutil", "create", "-size", "2g", "-type", "SPARSE", "-fs", "HFS+", "-volname", n, t.path + "/\(n)"])
+            let out = run(["/usr/bin/hdiutil", "attach", "-nobrowse", t.path + "/\(n).sparseimage"])
+            if let d = out.split(separator: "\n").first?.split(separator: " ").first.map(String.init) { devs.append(d) }
+        }
+        _ = devs
+        defer { for n in ["HBE2EOld", "HBE2ELib", "HBE2EBack1", "HBE2EBack2"] { run(["/usr/bin/hdiutil", "detach", "-force", "/Volumes/" + n]) } }
+        let old = "/Volumes/HBE2EOld", libDrive = "/Volumes/HBE2ELib", b1 = "/Volumes/HBE2EBack1", b2 = "/Volumes/HBE2EBack2"
+        for v in [old, libDrive, b1, b2] {
+            for _ in 0..<40 where !FileManager.default.fileExists(atPath: v) { Thread.sleep(forTimeInterval: 0.25) }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: v), v)
+        }
+        func write(_ path: String, _ bytes: Int, seed: Int) throws {
+            try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            var g = UInt64(seed &* 2654435761 &+ 1)
+            var d = Data(count: bytes)
+            d.withUnsafeMutableBytes { (p: UnsafeMutableRawBufferPointer) in
+                for i in 0..<bytes { g = g &* 6364136223846793005 &+ 1442695040888963407; p[i] = UInt8(truncatingIfNeeded: g >> 33) }
+            }
+            try d.write(to: URL(fileURLWithPath: path))
+        }
+        // The old drive: a named trip, a camera dump, documents and a video (about 60 MB).
+        for i in 0..<20 { try write(old + "/Pictures/Goa trip/IMG_\(i).jpg", 1_500_000, seed: i) }
+        for i in 20..<30 { try write(old + "/DCIM/100APPLE/IMG_\(i).jpg", 1_000_000, seed: i) }
+        for i in 0..<8 { try write(old + "/Docs/Taxes 2023/form\(i).pdf", 200_000, seed: 100 + i) }
+        try write(old + "/Movies/clip.mov", 15_000_000, seed: 500)
+
+        let index = try FileIndex.inMemory()
+        _ = try scanFully(Scanner(index: index), URL(fileURLWithPath: old))
+        let lib = libDrive + "/Library"
+        let plan = OneLibrary.plan(try index.files(), libraryRoot: lib, photoRoot: lib + "/Photos", documentRoot: lib + "/Documents",
+                                   videoRoot: lib + "/Videos", libraryRoots: [lib + "/Photos", lib + "/Videos", lib + "/Documents"],
+                                   layout: .byYear, home: t.path + "/home", sameVolume: OneLibrary.VolumeMatcher().same, keepNamedFolders: true)
+        XCTAssertEqual(plan.count, 39)
+        XCTAssertTrue(plan.allSatisfy { !$0.move }, "another drive: copied, not moved")
+        XCTAssertTrue(plan.contains { $0.to == lib + "/Photos/Goa trip/IMG_0.jpg" })
+        XCTAssertTrue(plan.contains { $0.to == lib + "/Documents/Taxes 2023/form0.pdf" })
+        let copied = try OneLibrary.copy(plan, index: index, label: "test")
+        XCTAssertEqual(copied.copied, 39)
+        for b in ["Photos", "Videos", "Documents"] { _ = try scanFully(Scanner(index: index), URL(fileURLWithPath: lib + "/" + b)) }
+
+        // Backup 1 and 2 are on different physical disks, neither the library's.
+        let probe = SystemVolumeProbe()
+        let ids = [libDrive, b1, b2].map { probe.facts(for: $0)?.physicalID }
+        XCTAssertEqual(Set(ids.compactMap { $0 }).count, 3, "three disk images, three physical disks: \(ids)")
+        let t1 = BackupTarget(drive: b1, physicalID: ids[1]), t2 = BackupTarget(drive: b2, physicalID: ids[2])
+        XCTAssertNotNil(BackupSets.problem(physicalID: ids[0], libraryPhysical: [ids[0]!], other: nil))
+        XCTAssertNotNil(BackupSets.problem(physicalID: ids[1], libraryPhysical: [ids[0]!], other: t1))
+        XCTAssertNil(BackupSets.problem(physicalID: ids[2], libraryPhysical: [ids[0]!], other: t1))
+
+        let roots = [lib + "/Photos", lib + "/Videos", lib + "/Documents"]
+        func clearable(_ targets: [BackupTarget]) throws -> [OneLibrary.ClearCandidate] {
+            let files = try index.files()
+            let copies = OneLibrary.copiesOutside(poolCopies: try BackupSets.copies(index, targets: targets), files: files, libraryRoots: roots)
+            return OneLibrary.safeToClear(files, copies: copies, libraryRoots: roots, home: t.path + "/home", minCopies: 3)
+        }
+        XCTAssertTrue(try clearable([t1, t2]).isEmpty, "library only: 1 copy")
+
+        let r1 = try BackupSets.run(index, t1, photosBase: lib + "/Photos", videosBase: lib + "/Videos", documentsBase: lib + "/Documents")
+        XCTAssertEqual(r1.copied, 39); XCTAssertTrue(r1.failed.isEmpty); XCTAssertFalse(r1.full)
+        XCTAssertTrue(try clearable([t1, t2]).isEmpty, "library + Backup 1: 2 copies, not yet")
+
+        let r2 = try BackupSets.run(index, t2, photosBase: lib + "/Photos", videosBase: lib + "/Videos", documentsBase: lib + "/Documents",
+                                    others: [t1])
+        XCTAssertEqual(r2.copied, 39); XCTAssertEqual(r2.relocated, 0)
+
+        // Every copy on both drives matches the library's fingerprint.
+        var checked = 0
+        for f in try index.files() where roots.contains(f.root) {
+            let rel = f.relativePath
+            for tgt in [t1, t2] {
+                let kind: LibraryBases.Kind = f.root.hasSuffix("/Photos") ? .photos : f.root.hasSuffix("/Videos") ? .videos : .documents
+                let copy = tgt.folder(for: kind) + "/" + rel
+                XCTAssertEqual(try Fingerprint.sha256(of: URL(fileURLWithPath: copy)), f.sha256, copy)
+                checked += 1
+            }
+        }
+        XCTAssertEqual(checked, 78)
+        let videos = try FileManager.default.subpathsOfDirectory(atPath: t1.videos)
+        XCTAssertTrue(videos.contains { $0.hasSuffix("clip.mov") }, "the video went to Backup 1's Videos folder")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: t2.documents + "/Taxes 2023/form7.pdf"))
+
+        // Now 3 copies: the old drive's folders can be cleared.
+        let clear = try clearable([t1, t2])
+        XCTAssertFalse(clear.isEmpty)
+        XCTAssertTrue(clear.allSatisfy { $0.folder.hasPrefix(old) })
+        XCTAssertEqual(clear.reduce(0) { $0 + $1.files.count }, 39)
+
+        // A second run copies nothing and checks copies; a damaged copy is found and copied again.
+        try Data("damaged".utf8).write(to: URL(fileURLWithPath: t1.photos + "/Goa trip/IMG_3.jpg"))
+        let again = try BackupSets.run(index, t1, photosBase: lib + "/Photos", videosBase: lib + "/Videos", documentsBase: lib + "/Documents",
+                                       verifyFraction: 1)
+        XCTAssertEqual(again.copied, 0)
+        XCTAssertEqual(again.mismatched.count, 1)
+        let fixed = try BackupSets.run(index, t1, photosBase: lib + "/Photos", videosBase: lib + "/Videos", documentsBase: lib + "/Documents")
+        XCTAssertEqual(fixed.copied, 1)
+        XCTAssertEqual(try Fingerprint.sha256(of: URL(fileURLWithPath: t1.photos + "/Goa trip/IMG_3.jpg")),
+                       try index.file(at: lib + "/Photos/Goa trip/IMG_3.jpg")?.sha256)
+    }
+}

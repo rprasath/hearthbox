@@ -31,11 +31,26 @@ extension AppModel {
         saveConfig()
         switch s {
         case .find: scanAll()
-        case .fingerprint, .searchable: startBackgroundWork()
+        case .fingerprint: startBackgroundWork()
+        case .searchable: refreshProcessOnce { [weak self] in self?.startBackgroundWork() }
         case .duplicates: refreshFolderPairs()
         default: break
         }
         refreshFolderProgress()
+    }
+
+    /// Which copies step 7's work skips (every copy of a content but the library's), worked out in
+    /// the background after each scan and before step 7 starts.
+    func refreshProcessOnce(then: (@MainActor () -> Void)? = nil) {
+        let index = self.index, roots = config.libraryRoots
+        Task.detached(priority: .utility) {
+            let n = (try? ProcessOnce.refresh(index, libraryRoots: roots)) ?? 0
+            await MainActor.run {
+                self.processOnceSkipped = n
+                self.thumbnailMaker.reset()
+                then?()
+            }
+        }
     }
 
     /// Step 1 done: folders and library chosen. The first listing starts.
@@ -53,7 +68,9 @@ extension AppModel {
         let backupFolders = config.backupTargets.flatMap(\.folders)
         Task.detached(priority: .utility) {
             let p = (try? FolderProgress.all(index, libraryRoots: libraryRoots, backupFolders: backupFolders)) ?? [:]
+            let week = try? WeeklySummary.make(index)
             await MainActor.run {
+                if self.weekly != week { self.weekly = week }
                 self.countingFolders = false
                 let now = Date()
                 let left = p.values.reduce(0) { $0 + $1.toFingerprint }

@@ -69,6 +69,7 @@ public final class FileIndex: @unchecked Sendable {
         try migrateToVersion12()
         try migrateToVersion13()
         try migrateToVersion14()
+        try migrateToVersion15()
         try db.execute("PRAGMA user_version=\(Self.currentSchemaVersion)")
     }
 
@@ -84,7 +85,7 @@ public final class FileIndex: @unchecked Sendable {
     /// 9: folders kept whole (code projects, app libraries, virtual machines).
     /// 10: drives and where library and backup folders sit on them.
     /// 11: the backup pool.
-    public static let currentSchemaVersion = 14
+    public static let currentSchemaVersion = 15
 
     func migrateToVersion7() throws {
         try db.execute("""
@@ -157,7 +158,7 @@ public final class FileIndex: @unchecked Sendable {
     public func documentsNeedingAnalysis(limit: Int) throws -> [IndexedFile] {
         try db.query("""
             SELECT f.* FROM files f LEFT JOIN doc_analysis a ON a.path = f.path
-            WHERE f.kind = 'document' AND f.cloud = 0 AND (a.path IS NULL OR a.modified != f.modified)
+            WHERE f.kind = 'document' AND f.cloud = 0 AND \(ProcessOnce.notExtra) AND (a.path IS NULL OR a.modified != f.modified)
             ORDER BY f.seen, f.path LIMIT ?
             """, [limit]).map(Self.decode)
     }
@@ -165,7 +166,7 @@ public final class FileIndex: @unchecked Sendable {
     public func pendingAnalysisCount() throws -> Int {
         Int(try db.query("""
             SELECT COUNT(*) AS n FROM files f LEFT JOIN doc_analysis a ON a.path = f.path
-            WHERE f.kind = 'document' AND f.cloud = 0 AND (a.path IS NULL OR a.modified != f.modified)
+            WHERE f.kind = 'document' AND f.cloud = 0 AND \(ProcessOnce.notExtra) AND (a.path IS NULL OR a.modified != f.modified)
             """).first?.int("n") ?? 0)
     }
 
